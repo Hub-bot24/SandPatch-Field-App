@@ -448,3 +448,6 @@ footer{padding-bottom:max(32px,env(safe-area-inset-bottom))}
 #modal{max-height:calc(100dvh - 20px)}
 .bar{padding-top:env(safe-area-inset-top)}
 @media(max-width:680px){.toolrow button,.zoom button{min-width:44px;min-height:44px}#toast{bottom:max(18px,env(safe-area-inset-bottom))}}
+.intro .actions{flex-wrap:wrap}
+.rulerShot{flex:1 0 100%;grid-column:1/-1;background:transparent;color:#fff;border-color:rgba(255,255,255,.38)}
+#kitRuler{margin-top:8px}

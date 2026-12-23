@@ -95,8 +95,9 @@ function kit(type,then){
  const prep=large?'Place the frame flat around one patch. Leave the entire sand edge visible.':'Place both tabs flat on opposite sides, with the patch centred between them. Leave about 30 mm of clear road between the sand and each tab. Keep the spreading cylinder out of the shot.';
  const size=large?'340 mm spacing between adjacent corner centres in both directions':'64 mm outside width and height of both black squares';
  modal('Field kit','<div class="segs"><button id="smallKit" class="'+(!large?'chosen':'')+'">Pocket targets</button><button id="bigKit" class="'+(large?'chosen':'')+'">Full frame</button></div><div class="frameCard '+(large?'':'tabs')+'"><img src="'+file+'" alt="Reference design"><div><b>'+spec+'</b><p>'+detail+'</p></div></div><p>'+prep+' Hold the phone square to the road. Fill the view with the entire setup. Avoid glare.</p><div class="actions"><a class="btn" href="'+file+'" download="'+file+'">Get drawing</a><button class="btn" id="printTag">Print '+(large?'A2':'A4')+'</button></div><p>Use thin, rigid, matte targets. Paper is for trials only.</p>');
- const check='<div class="sizeCheck"><h3>Measure your '+(large?'frame':'squares')+' once a day</h3><p>'+(large?'Measure from the centre of one corner square to the next. It should be 340 mm.':'Measure across the outside of a black square with a steel rule. It should be 64 mm.')+' If it was printed at the wrong size, every depth will be wrong.</p><label>'+(large?'Corner spacing (mm)':'Black square width (mm)')+'<input id="targetSize" type="number" inputmode="decimal" step="any" placeholder="Your measurement"></label><p id="targetError" class="fieldWarn" role="alert"></p><button class="btn primary full" id="frameDone">'+(then?'Save and open camera':'Save size')+'</button></div>';
+ const check='<div class="sizeCheck"><h3>Measure your '+(large?'frame':'squares')+' once a day</h3><p>'+(large?'Measure from the centre of one corner square to the next. It should be 340 mm.':'Measure across the outside of a black square with a steel rule. It should be 64 mm.')+' If it was printed at the wrong size, every depth will be wrong.</p><label>'+(large?'Corner spacing (mm)':'Black square width (mm)')+'<input id="targetSize" type="number" inputmode="decimal" step="any" placeholder="Your measurement"></label><p id="targetError" class="fieldWarn" role="alert"></p><button class="btn primary full" id="frameDone">'+(then?'Save and open camera':'Save size')+'</button>'+(then?'<button class="btn full" id="kitRuler">No printed squares: photo and ruler</button>':'')+'</div>';
  $('body').querySelector('.segs').insertAdjacentHTML('afterend',check);$('modal').scrollTop=0;
+ if(then)on('kitRuler',()=>{closeM();rulerTest()});
  on('smallKit',()=>kit('pair',then));on('bigKit',()=>kit('frame',then));
  $('targetSize').value=targetToday(key)||'';
  on('frameDone',()=>{
@@ -158,7 +159,7 @@ function stationUpdate(){
  if($('continueAt'))on('continueAt',()=>nextPatch())
 }
 function nextPatch(){
- if(routeActive())return openScanner();
+ if(routeActive())return nextTest();
  const buttons=Array.from($('profile').querySelectorAll('[data-position]'));
  const next=buttons.find(b=>!b.classList.contains('logged'));
  modal('Next patch','<p>'+esc($('road').value||'Road unspecified')+' · CH '+esc($('chain').value||'—')+' m</p><label>Choose a position<select id="nextPos">'+buttons.map(b=>'<option value="'+esc(b.dataset.position)+'">'+esc(b.dataset.position)+(b.dataset.result?' · recorded':'')+'</option>').join('')+'</select></label><div class="actions"><button id="nextShot" class="btn primary">'+icon('camera')+'Capture</button><button class="btn" id="nextFile">Import</button><button class="btn" id="newCH">Change chainage</button></div>');
@@ -199,5 +200,5 @@ function showStats(rows){
 $('filters').querySelectorAll('button').forEach(b=>b.onclick=()=>{
  filter=b.dataset.filter;$('filters').querySelectorAll('button').forEach(t=>t.classList.toggle('selected',t===b));renderLog()
 });
-for(const id of ['file','camera'])$(id).oncancel=()=>pendingPosition='';
+for(const id of ['file','camera'])$(id).oncancel=()=>{pendingPosition='';rulerNext=false};
 initials();
