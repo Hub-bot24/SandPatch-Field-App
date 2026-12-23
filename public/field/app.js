@@ -104,17 +104,14 @@ on('axis',()=>{hidden=false;stopScale();defaultView();update()});
 on('undo',()=>{if(historyStack.length){m=historyStack.pop();stopScale();setInputs()}});
 on('reset',()=>{snapshot();let {axes,tag,scale,ready,weak,mm,manual,mixed,frame,mode}=cp(original);Object.assign(m,{axes,tag,scale,ready,weak,mm,manual,mixed,frame,mode,altered:false});stopScale();hidden=false;defaultView();update()});
 $('volume').oninput=()=>{m.vol=+$('volume').value;dirty=true;m.checked=false;update()};
-// A patch can be done with no printed squares: one photo for the record, then
-// four diameters read with a ruler or tape.
-let rulerNext=false,rulerWay=false;
+// The normal test: one photo for the record, then four diameters read with a
+// ruler or tape. Nothing printed is needed.
+let rulerNext=false;
 function rulerTest(){
  if(busy)return toast('Wait for the current scan to finish.');
  if(!routeCanStart())return;
- replace(()=>{rulerNext=rulerWay=true;$('camera').click()})
+ replace(()=>{rulerNext=true;$('camera').click()})
 }
-// The next spot is done the same way as the last one.
-function nextTest(){rulerWay?rulerTest():openScanner()}
-on('rulerShot',rulerTest);
 on('edit',()=>typeDiameters());
 function typeDiameters(ruler=false){
  let {ds}=values(m);
@@ -203,7 +200,7 @@ function acceptFile(photo,sourceType,saved,series=null){
   }
   await autoResult(series.fix)
  }else if(sourceType==='camera'&&!m.gps&&pref('autoGPS')!=='0')getGPS();
- if(byRuler)typeDiameters(true)
+ if(byRuler||sourceType==='file'&&!m.frame?.valid){hidden=true;draw();typeDiameters(true)}
  }catch(e){toast('Unable to analyse this image. Try a smaller JPEG.');console.error(e)}
  finally{busy=false;$('loading').hidden=true;URL.revokeObjectURL(url)}
  };

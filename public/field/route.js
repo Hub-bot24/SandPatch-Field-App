@@ -211,8 +211,8 @@ function routePaint(){
  $('layout').hidden=locked;
  if(routeFailed)$('routeSetup').textContent='Repair run settings';
  $('begin').disabled=routeFailed||!!p&&!next;
- if(p&&next)$('begin').setAttribute('aria-label','Capture '+routeLine(next));
- else $('begin').setAttribute('aria-label','Capture patch')
+ if(p&&next)$('begin').setAttribute('aria-label','Photo and ruler, '+routeLine(next));
+ else $('begin').setAttribute('aria-label','Photo and ruler')
 }
 function routeCanStart(){
  if(routeFailed||pref(routeKey)!==routeRaw){toast('Run changed. Reopen the app to continue.');return false}
@@ -243,7 +243,7 @@ function routeSaved(row){
  const next=routeProgress.slot,v=values(row.m),change=next&&next.direction!==s.direction;
  const p=routeActive(),boundary=stopFinished(p,routeProgress);
  const label=next?(next.station!==s.station?'Next stop · ':change?'Change to ':'Next · ')+next.position+(next.chain===''?'':' · CH '+next.chain):'Run complete';
- displayOutcome('passed','Saved on device',format(v.depth,2)+' mm · '+routeLine(s),label,()=>next?nextTest():homeScreen());
+ displayOutcome('passed','Saved on device',format(v.depth,2)+' mm · '+routeLine(s),label,()=>next?openScanner():homeScreen());
  $('outTurn').hidden=!boundary;
  if(boundary){
   $('outTurn').textContent='Finish run';

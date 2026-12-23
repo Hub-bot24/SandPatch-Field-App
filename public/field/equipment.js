@@ -79,7 +79,7 @@ function manageTools(){
  modal('Spreaders','<p>Each tool keeps its own measurements on this device. Saved tests keep the revision used.</p>'+
  (canApply?'<label class="agree"><input type="checkbox" id="useHere"> Apply selection and volume to this unsaved test too</label>':'')+
  toolsDB.list.map((t,i)=>'<div class="toolRow"><div><b>'+esc(t.name)+'</b>'+(d.id===t.id?' <span class="activeTag">Active</span>':'')+'<p>'+esc([t.mark?'No. '+t.mark:'',t.vol+' mL','Rev '+t.rev,t.verified?t.date:'Unconfirmed'].filter(Boolean).join(' · '))+'</p></div><button class="btn small" id="editTool'+i+'">Edit</button>'+(d.id!==t.id||canApply?'<button class="btn small dark" id="useTool'+i+'">Use</button>':'')+'</div>').join('')+
- '<div role="alert" id="toolError"></div><button class="btn primary full" id="addTool">Add spreader</button><p class="toolNote">Volume sets the depth calculation. Photo scale still requires the two targets or the full frame.</p>');
+ '<div role="alert" id="toolError"></div><button class="btn primary full" id="addTool">Add spreader</button><p class="toolNote">Volume sets the depth calculation.</p>');
  const here=()=>!!$('useHere')?.checked;
  toolsDB.list.forEach((t,i)=>{
  on('editTool'+i,()=>toolForm(t,here()));
