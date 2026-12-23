@@ -2,6 +2,7 @@
 // A cross-section is walked in one continuous line. Labels reverse at the
 // centre because each set of wheel paths is named in its own heading.
 const routeNames=['N','NE','E','SE','S','SW','W','NW'];
+const headingWords={N:'North',NE:'North-east',E:'East',SE:'South-east',S:'South',SW:'South-west',W:'West',NW:'North-west'};
 const routePaths={R:'Right WP',L:'Left WP',D:'Diff',S:'Shoulder'};
 const routeKeys={R:'RWP',L:'LWP',D:'Diff',S:'SH'};
 const routeOpposite=d=>routeNames[(routeNames.indexOf(d)+4)%8];
@@ -394,7 +395,7 @@ function roadFields(layout){
 }
 function roadValues(heading){
  for(const k of ['a','b']){
-  const d=k==='a'?heading:routeOpposite(heading);
+  const d=!heading?(k==='a'?'Your side':'Other side'):k==='a'?heading:routeOpposite(heading);
   $('side'+k).textContent=d;
   $('lanes'+k).setAttribute('aria-label',d+' lanes');
   $('sh'+k).setAttribute('aria-label',d+' shoulder')
@@ -422,10 +423,10 @@ function routeForm(){
  const previous=routeActive();
  modal('Set up road run','<div id="simpleRun" class="runBox">'+
  '<div class="runGrid"><label>Road name<input id="runRoad" placeholder="Enter road name" autocomplete="off"></label><label>Tester<input id="runTester" placeholder="Your name" autocomplete="name"></label></div>'+
- '<label>Start direction<select id="runHeading">'+routeNames.map(d=>'<option>'+d+'</option>').join('')+'</select></label>'+
  '<h3 class="layoutTitle">Lanes &amp; shoulders</h3>'+
  roadFields({a:1,b:1})+
  '<label class="incDiff"><input type="checkbox" id="runDiff" checked> Include Diff between wheel paths</label>'+
+ '<h3 class="layoutTitle" id="headingTitle">Which way does your lane run?</h3><div id="runHeading" class="headingPick" role="group" aria-labelledby="headingTitle" tabindex="-1">'+routeNames.map(d=>'<button type="button" data-heading="'+d+'" aria-label="'+headingWords[d]+'" aria-pressed="false">'+d+'</button>').join('')+'</div>'+
  '<div id="runPreview"></div><p id="runHint"></p><label class="incDiff"><input type="checkbox" id="planned"> Use chainage and spacing</label><div id="plannedFields" hidden>'+
  '<div class="runGrid"><label>Start CH (m)<input type="number" step="any" id="runStart"></label><label>End CH (m)<input type="number" step="any" id="runEnd"></label></div>'+
  '<label>Distance between stops (m)<input type="number" step="any" id="runGap" placeholder="Spacing in metres"></label></div>'+
@@ -434,24 +435,31 @@ function routeForm(){
  '<p id="runError" role="alert"></p><div class="runBar"><button class="btn primary full" id="runStartBtn">Start run</button></div></div>');
  for(const name of ['Road','Project','Lot'])$('run'+name).value=$(name.toLowerCase()).value;
  $('runTester').value=pref('tester');
- $('runHeading').value=previous?.heading||'SW';
  $('runStart').value=$('chain').value;
  if(previous)$('runDiff').checked=previous.diff;
+ // Never guess the direction. It is saved with every test on the run.
+ let heading='';
+ $('runHeading').querySelectorAll('button').forEach(b=>b.onclick=()=>{
+  heading=b.dataset.heading;
+  $('runHeading').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));show()
+ });
  // Driving on the left, the left wheel path is beside the road edge in both
  // directions. Each stop runs from the outermost spot across to the other side.
  function read(){
-  const heading=$('runHeading').value;
   return {road:$('runRoad').value.trim(),lot:$('runLot').value.trim(),project:$('runProject').value.trim(),heading,edge:'L',diff:$('runDiff').checked,alternate:false,shoulders:[],sections:[{...roadValues(heading),first:0,last:Number.MAX_SAFE_INTEGER}],start:0,end:999999,step:1,quick:!$('planned').checked}
  }
  function show(){
   resetWarnings();
-  const p=read(),a=p.heading,b=routeOpposite(a);
-  const group=routeOrder(p,0),cross=group.find(x=>x.side==='B').number;
-  $('runHint').textContent='Start on the '+a+' '+(group[0].path==='S'?'shoulder':'left wheel path')+', the outermost spot. Photos '+(cross-1)+' and '+cross+' sit either side of the centre line. Finish '+b+'.';
+  const p=read(),a=p.heading,b=a&&routeOpposite(a);
+  const group=routeOrder(p,0).map(s=>{
+   const name=s.side==='A'?'Your side':'Other side';
+   return a?s:{...s,direction:name,position:s.position.replace(s.direction,name)}
+  }),cross=group.find(x=>x.side==='B').number;
+  $('runHint').textContent='Start on the '+(a?a+' ':'')+(group[0].path==='S'?'shoulder':'left wheel path')+', the outermost spot. Photos '+(cross-1)+' and '+cross+' sit either side of the centre line.'+(b?' Finish '+b+'.':'');
   $('plannedFields').hidden=p.quick;
   $('runPreview').innerHTML=routeMap(group,{slot:group[0]});
   $('quickNote').hidden=!p.quick;
-  $('runStartBtn').textContent='Start run · '+a+' first'
+  $('runStartBtn').textContent=a?'Start run · '+a+' first':'Choose the direction to start'
  }
  $('simpleRun').oninput=show;show();
  on('runStartBtn',()=>{
@@ -459,6 +467,7 @@ function routeForm(){
   try{
    const p=read();
    if(!p.road)runFieldError('runRoad','Enter the road name.');
+   if(!p.heading)runFieldError('runHeading','Choose the way your lane runs, facing the way the traffic goes.');
    if(!p.quick){
     p.start=runMetres('runStart','Enter the starting chainage.');
     p.end=runMetres('runEnd','Enter the last test chainage.');
