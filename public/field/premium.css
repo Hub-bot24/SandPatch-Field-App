@@ -1,0 +1,450 @@
+/* SandPatch Field • high contrast instruments */
+html{background:#eef3f6}
+body{--ink:#102537;--muted:#445968;--orange:#ff853d;--line:#d7e1e7;--bg:#eef3f6;--teal:#006962;font-variant-numeric:tabular-nums;-webkit-text-size-adjust:100%}
+.bar,.wrap{max-width:1192px}
+header{padding-top:env(safe-area-inset-top);background:#0a1c2a}
+.brand{font-size:24px;letter-spacing:-.95px;gap:10px}
+#user{background:#244456;color:#fff;border:1px solid #597384}
+.bar nav button,#storage{color:#d9e5ec}
+.bar nav button.on{color:white}
+#storage{font-size:14px;min-height:44px}
+#storage svg{color:#a3bbca}
+.bar nav button{font-size:15px}
+button,a.btn{font-weight:640;-webkit-tap-highlight-color:transparent}
+button:focus-visible,a.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #ed7726;outline-offset:2px}
+button:active,.btn:active{filter:brightness(.93)}
+.btn{min-height:48px;border-color:#c9d6de}
+.btn.primary{background:linear-gradient(175deg,#ff9958 0%,#ff7c2a 95%);border-color:#ff944c;color:#091d2b;box-shadow:0 2px 3px #06172514,inset 0 1px #ffffff40}
+.btn.primary svg{stroke-width:2.2}
+.btn.dark{border-color:#102232}
+.textBtn,#layout,#switchKit,#edit{color:#175676;min-height:44px}
+.pageTitle{margin:26px 0 18px}
+.pageTitle span{font-weight:550;color:#41586a}
+h1{letter-spacing:-1.15px}
+h2{letter-spacing:-.58px}
+.panel{box-shadow:0 1px 2px #09212909,0 6px 19px #152e3d06;border-color:#d7e0e7}
+.captureCard{background:radial-gradient(ellipse 43% 140% at 76% 45%,#215669 0%,#143948 51%,transparent 100%),linear-gradient(115deg,#0c2435,#122f40);box-shadow:0 6px 14px #0d2e4312,inset 0 1px #ffffff1c}
+.captureCard:before{content:"";position:absolute;inset:0;z-index:-2;pointer-events:none;background-image:linear-gradient(90deg,#9bdeff16 1px,transparent 1px),linear-gradient(#9bdeff16 1px,transparent 1px);background-size:24px 24px;mask-image:linear-gradient(90deg,transparent 29%,#000 67%)}
+.art{background-size:contain;background-position:center;inset:6px 0 6px auto;width:49%;mask-image:none}
+.intro{padding:37px 42px 40px}
+.intro h2{letter-spacing:-2px;line-height:1.05;font-weight:720}
+.intro p{color:#e2edf2}
+.eyebrow{color:#ffab73;letter-spacing:1.85px}
+.intro .btn{min-height:54px;font-weight:680}
+.intro .btn svg{width:21px;height:21px}
+.glass{color:#fff;border-color:#91a9b7;background:#ffffff0b}
+.quick{padding:7px 2px 11px;gap:22px}
+.quick button{min-height:45px;font-size:14px;color:#294b60}
+.quick button:hover{color:var(--teal)}
+.quick button svg{color:#3e6174}
+.quick button+button:before{content:"";height:16px;width:1px;background:#c8d6df;margin-right:14px}
+.starting #setup{grid-template-columns:minmax(345px,1fr) minmax(0,1.96fr)}
+.equipmentCard,.starting .road{padding:19px 23px 21px}
+.equipmentCard>.row{min-height:31px}
+#switchKit,#layout{border-radius:8px;padding:0 12px;min-height:37px;background:#eef5f7;color:#14546a}
+.kitTop{gap:16px;margin:14px 0}
+.kitTop img,.toolFigure img{background:radial-gradient(ellipse at top left,#f7fbfc 0%,#e5eef2 95%);border:1px solid #dce7eb;padding:8px}
+.kitTop strong{font-size:19px}
+#kitNumber{color:#005c66;font-size:15px;gap:7px;min-height:40px;line-height:1.3}
+#kitNumber span:first-child{font-weight:680}
+#kitNumber svg{display:block}
+#kitMeta{font-size:13px;color:#475d6a}
+#kitData{padding:16px 0 18px;grid-template-columns:1fr 1fr 1.3fr;gap:0;font-weight:530;color:#435967}
+#kitData>div+div{padding-left:14px;border-left:1px solid var(--line)}
+#kitData b{font-size:23px;line-height:1.12;letter-spacing:-.55px}
+#kitData small{color:#455b68}
+#changeKit{min-height:46px;background:#f7fafb}
+.starting .road{position:relative}
+.starting .road>.row{min-height:37px}
+.starting #progress{font-weight:560;margin-left:auto;margin-right:0}
+.starting .roadgrid{margin-top:0;gap:13px}
+.starting #gps{margin:3px 0 15px;line-height:24px}
+.starting .roadgrid .row:first-child{top:-28px}
+.starting #layout{min-height:32px;padding:0 9px;background:transparent}
+#gps,#roadstatus,#progress,#nextStation{color:#425d6d}
+#profile{gap:0;position:relative;isolation:isolate;border-radius:12px;background:linear-gradient(110deg,#304755,#1e3543 67%,#243d4c);padding:10px 0;scrollbar-width:thin;box-shadow:inset 0 0 0 1px #0f223b29}
+#profile:before,#profile:after{position:absolute;content:"";height:2px;left:0;right:0;background:#daebf48c;pointer-events:none}
+#profile:before{top:5px}
+#profile:after{bottom:5px}
+#profile .lane{min-width:158px;border-left:0;position:relative;gap:3px;padding:1px 5px 3px;background:linear-gradient(90deg,transparent 7%,#0b192732 14%,#0b192732 21%,transparent 28%,transparent 72%,#0b192732 79%,#0b192732 86%,transparent 93%)}
+#profile .lane.side{min-width:61px;background:#486171;border-right:0}
+#profile .lane:not(:first-child):before{content:"";position:absolute;top:1px;bottom:1px;left:-1px;width:2px;background:repeating-linear-gradient(0deg,#eff8ffe6 0px 13px,transparent 13px 21px);pointer-events:none}
+#profile .lane.side:not(:first-child):before,#profile .side+.lane:before{background:#fff}
+#profile .lane small{letter-spacing:.25px;font-weight:650;font-size:13px;color:#e5f0f7;line-height:20px;padding:4px 0 0}
+#profile .lane>div{gap:3px}
+#profile .lane button{color:#fff;min-height:62px;font-size:14px;font-weight:680;border-radius:8px;gap:7px;min-width:46px;line-height:1.1}
+#profile .lane button:not(.logged):before{width:17px;height:17px;box-sizing:border-box;border:2px solid #d4e7f2;background:#132a3c;box-shadow:0 1px 4px #03172844}
+#profile .lane button.sel{color:#112533;background:#ff914a;box-shadow:inset 0 1px 0 #ffbd92,0 1px 4px #07152466}
+#profile .lane button.sel:not(.logged):before{background-color:#122737;border:0;box-shadow:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5 10l3.4 3.5L15 6.5' fill='none' stroke='white' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+#profile .lane button.logged:before{border-radius:5px;background:#acffdd;color:#064d40;box-shadow:none;min-width:39px;max-width:100%;font-weight:750}
+#profile .lane button.sel.logged:before{background:#0d2a3b;color:#fff;box-shadow:none}
+.form label,#body label{color:#374f60;font-weight:550}
+.form :is(input,select,textarea){font-weight:420}
+input,select,textarea{min-height:46px;border-color:#beced9;font-size:16px}
+input::placeholder,textarea::placeholder{color:#657785}
+#storageBar{padding:19px 23px}
+#excelHome:not(:disabled),#xlsx:not(:disabled){background:#00685a;border-color:#00685a;color:#fff}
+#storageBar button{min-height:46px}
+footer{padding-bottom:max(32px,env(safe-area-inset-bottom))}
+
+/* Capture, inspection and results */
+#scanner .scanHeader{background:#0c1c28}
+#scanner #liveMode{font-weight:670}
+#shutter{width:82px;height:82px}
+#shutter span{background:#ff883b;box-shadow:inset 0 1px 3px #ffcdad}
+#workFill{background:linear-gradient(90deg,#ff7837,#ffb567)}
+#liveMessage{font-size:16px;line-height:1.3}
+#processing{background:#071c2ae6}
+#processing strong{letter-spacing:-1.2px}
+#processing span{color:#e1f0f9}
+#outcome{--signal:#006447;background:radial-gradient(ellipse at 50% 20%,#ffffff14,transparent 67%),var(--signal);overflow:auto}
+#outcome.retry{--signal:#9e2e17}
+#outcome .bigSign{padding-top:4px}
+.bigSign svg{fill:#ffffff12}
+#outcome h2{font-weight:730;letter-spacing:-1.6px}
+#outGPS{font-weight:550;line-height:1.35}
+#outPrimary{border-radius:14px;box-shadow:0 3px 10px #06182024}
+#outSecondary{margin-top:13px;min-height:53px;border-radius:13px;border:1px solid #ffffff85}
+#outSecondary:hover,#scanner button:hover{color:#fff}
+#mainValue strong{font-variant-numeric:tabular-nums}
+#mainValue:not(.blocked) strong{font-size:54px}
+#burstInfo{font-size:14px;min-height:44px}
+#checks button{min-height:42px;font-weight:620;font-size:14px}
+#readings .drow{min-height:46px}
+#readings .drow.active{background:#ecf3f7}
+#readings .axisIcon{background:#fff}
+#readings strong{font-weight:680}
+#testTool,#equipmentLine{min-height:44px;overflow-wrap:anywhere}
+#testTool{padding:7px 10px;background:#f1f5f7;border-radius:9px}
+#volume{min-height:36px;width:75px}
+#alert{line-height:1.45}
+#modal::backdrop{background:#041321a6}
+#modal button#close{width:40px;min-height:40px}
+#body .agree{line-height:1.45}
+#body .agree input{width:20px;height:20px;vertical-align:middle}
+#modal .actions .btn{min-height:48px}
+#stats{gap:12px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+#stats>div{background:#eff4f7;border-radius:10px;padding:15px 16px}
+#stats b{letter-spacing:-.65px}
+#query{max-width:480px}
+#count{white-space:nowrap}
+#rows .summary p{line-height:1.48}
+#rows .summary img{height:73px;width:73px}
+#rows .summary strong{font-size:18px;letter-spacing:-.3px}
+#rows .summary .btn,#rows .summary .delete{min-height:44px;min-width:74px}
+#rows .summary .delete{color:#9d301c}
+@media(min-width:981px){
+ .starting .roadgrid .form{margin-top:4px;gap:12px}
+ .starting #profile .lane button{min-height:67px}
+}
+@media(max-width:1080px){
+ #storage{font-size:14px}
+ .bar nav{gap:16px}
+ .bar nav button{font-size:14px}
+ .bar{gap:3%}
+ .bar .profile{gap:12px}
+}
+@media(max-width:980px){
+ .starting #setup{grid-template-columns:minmax(290px,1fr) minmax(0,1.4fr)}
+ .equipmentCard,.starting .road{padding:18px}
+ .intro{padding:30px 25px}
+ .intro .btn{padding:0 14px}
+ #storage{font-size:0;gap:0}
+ #storage svg{display:block;width:20px}
+ .bar nav{gap:12px}
+ .bar nav button{gap:5px}
+ .brand{font-size:21px}
+ .kitTop{gap:12px}
+ .kitTop img{width:75px}
+ #kitData>div+div{padding-left:10px}
+ #kitData b{font-size:20px}
+ #checks button{padding:5px 7px;font-size:13px}
+ .starting .roadgrid .form{grid-template-columns:1fr 1fr}
+ #stats>div{padding:12px}
+}
+@media(max-width:800px){
+ .bar nav button{font-size:13px}
+ .bar nav{gap:10px}
+ .art{width:42%;right:1%}
+ .intro{width:57%;padding:27px 21px}
+ .intro .btn{padding:0 11px}
+ #storage{display:none}
+ .starting #setup{grid-template-columns:minmax(0,1fr)}
+ .starting .roadgrid>div,.roadgrid>div{min-width:0}
+ .kitTop img{width:86px}
+ .kitTop{margin:9px 0 15px}
+ .equipmentCard,.starting .road{padding:17px 19px}
+ #kitData>div+div{padding-left:16px}
+ #kitData b{font-size:22px}
+}
+@media(max-width:680px){
+ .wrap{width:calc(100% - 26px)}
+ .bar{height:auto;gap:0}
+ .brand{font-size:21px;gap:8px;height:61px}
+ .bar nav{gap:0;border-top:1px solid #ffffff1a;height:47px}
+ .bar nav button{font-size:13px;gap:5px;padding-inline:2px}
+ .bar nav button svg{height:16px;width:16px}
+ #storage{display:flex;font-size:13px;line-height:1.15;gap:5px}
+ #storage svg{width:16px}
+ .bar .profile{gap:10px}
+ .pageTitle{margin:19px 1px 13px}
+ .pageTitle h1{font-size:23px;letter-spacing:-.85px}
+ .pageTitle span{font-size:13px}
+ .captureCard{background:radial-gradient(ellipse 66% 100% at 87% 37%,#225365,transparent),#10293a}
+ .captureCard:before{background-size:18px 18px}
+ .intro{width:auto;padding:22px 16px 17px}
+ .eyebrow{font-size:12px;letter-spacing:1.05px;gap:6px}
+ .eyebrow i{width:14px}
+ .intro h2{font-size:clamp(29px,8.2vw,35px);margin:10px 0 7px;letter-spacing:-1.2px}
+ .intro p{font-size:15px;line-height:1.39;margin:0 0 18px;max-width:55%;text-wrap:pretty}
+ .art{width:45%;inset:6px 1.5% 75px auto;background-size:contain}
+ .intro .actions{gap:8px}
+ .intro .btn{font-size:15px;min-height:52px;padding:0 9px;gap:7px}
+ .intro .btn svg{width:18px;height:18px}
+ .intro .btn.primary{flex-grow:1.2}
+ .quick{justify-content:space-between;gap:3px;padding:5px 1px}
+ .quick button{min-height:46px;gap:5px;font-size:13px}
+ .quick button+button:before{display:none}
+ .quick button svg{width:15px;height:15px}
+ .starting .road,.equipmentCard,#storageBar{padding:15px 16px 16px}
+ .kitTop{margin:9px 0 13px;gap:14px}
+ .kitTop img{width:78px}
+ .kitTop strong{font-size:17px}
+ #kitNumber{font-size:14px;min-height:39px}
+ #kitMeta{font-size:13px;line-height:1.35}
+ #kitData{padding:13px 0 15px}
+ #kitData b{font-size:21px;margin-top:5px}
+ #kitData>div+div{padding-left:12px}
+ #changeKit,#storageBar .btn{min-height:47px}
+ #profile .lane{min-width:143px;padding-left:3px;padding-right:3px}
+ #profile .lane>div{gap:2px}
+ #profile .lane button{font-size:13px;min-width:44px;min-height:63px}
+ #profile .lane.side{min-width:56px}
+ .starting #gps{font-size:14px;max-width:68%;margin:3px 0 11px}
+ .starting .roadgrid .row:first-child{top:-23px}
+ .starting #layout{padding:0 3px;min-height:40px}
+ .starting #progress{font-size:12px}
+ .starting .road>.row{min-height:28px}
+ #roadstatus{font-size:14px;line-height:1.4}
+ .roadgrid{gap:14px;grid-template-columns:minmax(0,1fr)}
+ .starting .roadgrid{grid-template-columns:minmax(0,1fr)}
+ .starting .roadgrid .form,.details .form,.roadgrid .form,#equipForm .form{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 10px}
+ .form label{line-height:1.3}
+ #storageBar{gap:12px}
+ #frame .tools{gap:5px;right:9px;top:9px}
+ #frame .tools button{width:39px;height:39px;min-height:39px}
+ .filetag{left:9px;top:9px;max-width:calc(100% - 154px);min-height:39px}
+ .toolrow button{min-height:43px}
+ .hint{line-height:1.4;font-size:13px}
+ .result .row h2{font-size:18px}
+ #checks button{font-size:14px}
+ #stats{gap:7px}
+ #stats>div{padding:11px 9px;font-size:13px;line-height:1.35}
+ #stats b{display:block;font-size:23px}
+ #filters button{font-size:13px;min-height:41px}
+ #rows .summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+ #rows .summary div{grid-column:2/4;min-width:0}
+ #rows .summary strong{grid-column:1/-1}
+ #rows .summary img{width:100%;max-width:84px}
+ #rows .summary .btn,#rows .summary .delete{min-width:0}
+ #query{font-size:16px}
+ footer{align-items:flex-start;gap:20px;font-size:12px;line-height:1.4}
+ footer span{text-align:right}
+}
+@media(min-width:681px) and (max-width:760px){.bar nav svg{display:none}.bar nav button{padding-inline:5px}}
+@media(max-width:403px){
+ .quick button svg{display:none}
+ .quick button{font-size:13px}
+ .bar nav button{gap:4px}
+ #storage svg{display:none}
+ #kitMeta{font-size:12px}
+ .intro .btn{font-size:14px}
+ .intro p{font-size:14px}
+ .intro .btn svg{width:17px;height:17px}
+ .pageTitle h1{font-size:21px}
+ .pageTitle span{font-size:12px}
+ #checks button{font-size:13px}
+}
+@media(max-width:365px){
+ .bar nav button{font-size:13px}
+ .bar nav button svg,.pageTitle span,.intro .btn svg{display:none}
+ .quick button{font-size:12px}
+ .intro .btn{padding-inline:5px;font-size:14px}
+ .eyebrow{font-size:11px}
+ .intro h2{font-size:26px}
+ .kitTop img{width:62px}
+ #kitData>div+div{padding-left:8px}
+ #kitData b{font-size:19px}
+ #kitData{font-size:13px}
+ .starting #progress{display:none}
+ .starting .roadgrid .form,.details .form,.roadgrid .form,#equipForm .form{grid-template-columns:1fr}
+ .details .notes{grid-column:1}
+ .scanchecks button{min-width:0}
+ #stats>div{font-size:12px}
+ #stats b{font-size:20px}
+}
+@media(max-height:570px){
+ #outcome{padding:15px 20px}
+ #outcome .bigSign{margin-top:0}
+ .bigSign svg{height:68px}
+ #outcome h2{margin:10px 0;font-size:28px}
+ #outMessage,#outGPS{font-size:16px}
+ #outGPS{margin:9px 0 14px}
+ #outPrimary{min-height:48px}
+ #outSecondary{min-height:44px;margin-top:8px}
+ #shutter{width:62px;height:62px}
+}
+
+/* Job transfer */
+#log .heading .actions,#storageBar .actions{flex-wrap:wrap}
+.zipBox{margin-top:14px;overflow-wrap:anywhere}
+.zipBox [hidden],#modal .zipBox [hidden]{display:none!important}
+.zipBox label{margin:8px 0 10px;font-size:14px}
+.zipBox select{display:block;min-width:0;width:100%;text-overflow:ellipsis;font-size:16px;min-height:48px}
+.zipCount{display:grid;grid-template-columns:repeat(3,1fr);margin:16px 0 10px;padding:17px 0;background:#142f43;color:#e5eff5;border-radius:13px;text-align:center;font-size:14px}
+.zipCount span+span{border-left:1px solid #ffffff3a}
+.zipCount b{display:block;color:#fff;font-size:26px;line-height:1.15;margin-bottom:5px;font-variant-numeric:tabular-nums}
+.zipBox p,.zipBox .zipFoot{font-size:14px;margin:10px 0 15px}
+.zipBox .btn{font-size:16px;min-height:50px;margin:4px 0}
+.zipBox progress{width:100%;height:13px;accent-color:#00775a;margin-bottom:10px}
+.zipBox summary{padding:16px 0 8px;cursor:pointer;font-weight:600}
+.zipBox .zipError,.zipBox .zipDanger{color:#a32912}
+.zipMatch{display:flex;align-items:center;background:#e2f6ed;color:#006644;padding:16px;margin-bottom:14px;border-radius:12px;gap:14px;font-size:21px}
+.zipMatch svg{width:38px;height:38px;border-radius:50%;background:#00734e;color:white;padding:7px;stroke-width:3px}
+@media(max-width:680px){
+ #storageBar #zipHome{flex:1 0 100%;order:-1}
+ #log .heading .actions .btn{flex:1 0 40%}
+ #storageBar .actions .btn{padding:0 6px}
+ #storageBar #excelHome svg{display:none}
+}
+@media(max-width:365px){#storageBar .actions .btn{flex-basis:100%}}
+
+
+/* Cross-road runs */
+#routePanel[hidden],#routePanel:not([hidden])~#launch .pageTitle,#roadPanel[hidden]{display:none!important}
+#routePanel{margin:18px 0 14px;padding:10px 20px 6px;border-radius:17px;background:white;border:1px solid #cbd9e1;box-shadow:0 4px 11px #102c4210}
+#routeLabel{font-size:15px;color:#395369;overflow-wrap:anywhere}
+#routeNow{display:block;font-size:clamp(21px,4vw,29px);letter-spacing:-.03em;margin-bottom:12px}
+#routeCount{font-size:14px;color:#415869}
+#routePanel button{white-space:nowrap;flex-shrink:0}
+#routePanel .row{gap:7px}
+.runHere b{background:#102537;color:white;border-color:transparent}
+.runDone{color:#a9f4cc}
+.runDone b{background:#a9f4cc;color:#003d2a;border-color:transparent}
+.runGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
+#body .runBox label{display:block;margin-bottom:9px;font-size:14px}
+.runBox input:not([type=checkbox]),.runBox select{width:100%;min-width:0;font-size:16px;min-height:44px}
+.runBox .agree{min-height:34px;font-size:15px!important}
+.runBox .btn{margin:5px 0;min-height:48px;font-size:16px}
+.runBox .runOld{white-space:normal;overflow-wrap:anywhere;padding:8px}
+.runBox summary{font-weight:640;cursor:pointer;padding:11px 0}
+.runBox p{margin:8px 0 5px;font-size:14px}
+#runError{font-weight:630;color:#a52e11}
+.runRead{padding:16px 12px;color:white;line-height:1.6}
+#outPrimary{white-space:normal;line-height:1.25;padding:10px}
+#liveTips{font-size:16px;font-weight:620}
+@media(max-width:680px){
+ #launch .pageTitle{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+ #routeSetup{width:100%}
+ #routePanel{margin:12px 0;padding:5px 12px 1px}
+ #routePanel .textBtn{font-size:14px}
+ #routeNow{margin-bottom:10px}
+ #routePanel:not([hidden])~#launch .intro h2,#routePanel:not([hidden])~#launch .intro p,#routePanel:not([hidden])~#launch .art,#routePanel:not([hidden])~#launch .eyebrow{display:none}
+ #routePanel:not([hidden])~#launch .intro{width:100%;padding:12px;max-width:none}
+ #routePanel:not([hidden])~#launch .intro .actions{margin:0}
+}
+
+
+/* Guided road setup */
+#modal:has(.runBox){padding:16px 19px 0;max-height:92dvh;overscroll-behavior:contain;scroll-padding:16px 0 90px}
+#modal:has(.runBox)>.row{margin-bottom:12px}
+#body .runBox:not(#simpleRun){padding-bottom:16px}
+#body .runBox [hidden],#outTurn[hidden],#runTurn[hidden]{display:none!important}
+#body .runBox input:not([type=checkbox]):not([type=radio]),#body .runBox select{display:block;font-size:16px;line-height:1.3;margin:4px 0 0;height:44px;padding:7px 10px;border-radius:9px}
+#body .runBox select{appearance:none;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5 8l5 5 5-5' fill='none' stroke='%23142f43' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 7px center/19px;padding-right:26px}
+.roadFields>div{min-width:0;background:#eef4f7;padding:8px 9px 0;border-radius:11px}
+.roadFields b{display:block;font-size:15px}
+#body .roadFields label,#body .incDiff{display:flex;gap:8px;align-items:center;min-height:44px;margin:0;cursor:pointer}
+#body .incDiff{margin:4px 0}
+#body .runBox input[type=checkbox]{width:21px;height:21px;min-height:0;margin:0;flex-shrink:0;accent-color:#14615d}
+#body .runBox details{border-bottom:1px solid #e3ebef}
+#body .runBox summary{font-size:15px;color:#1a506b;min-height:45px;display:flex;align-items:center;justify-content:space-between}
+#body .runBox summary::-webkit-details-marker{display:none}
+#body .runBox summary:after{content:"+";font-size:20px;line-height:1}
+#body .runBox details[open] summary:after{content:"−"}
+#body .runBox #quickNote{margin:5px 0}
+#body .runBox [aria-invalid=true]{outline:2px solid #b83b22}
+.fieldWarn{display:block;margin:7px 0 4px;color:#ad2716;font-weight:650}
+#runError:empty{display:none}
+.runBar{position:sticky;bottom:0;z-index:3;padding:9px 0 max(9px,env(safe-area-inset-bottom));background:white;box-shadow:0 -5px 14px #0c243511}
+#runTurn{color:#14415a;margin:0 0 6px}
+#outTurn{min-height:50px;background:rgba(0,0,0,.16);border-color:#ffffffa0;color:white;margin-top:10px}
+#routePanel .row{flex-wrap:wrap;row-gap:0}
+@media(max-width:560px){
+ #modal:has(.runBox){width:100%;max-width:100%;max-height:95dvh;margin:auto 0 0;border-radius:20px 20px 0 0;padding:12px 16px 0}
+ #modal:has(.runBox)>.row{margin:0 0 10px;padding-bottom:7px}
+ #modal:has(.runBox) h2{font-size:21px}
+ #body #simpleRun .runGrid{gap:8px}
+ #routeCount{font-size:13px}
+}
+
+
+#body .runBox label,.layoutTitle{color:#244357;font-size:14px;font-weight:630;line-height:1.35}
+#body .runBox .layoutTitle{margin:9px 0 7px}
+.roadFields{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.roadTrack{overflow-x:auto;overscroll-behavior-x:contain;border-radius:12px;background:#132c3e;scrollbar-width:thin}
+.roadDrawing{display:flex;align-items:stretch;color:#f3f9fc;text-align:center}
+.drawLane{min-width:0;position:relative;padding:8px 2px 9px;background:linear-gradient(90deg,#11293a,#1b374a 45%,#1b374a 55%,#11293a)}
+.drawLane>strong{display:block;font-size:14px;line-height:19px;margin-bottom:4px}
+.drawLane>div{display:flex}
+.drawLane span{min-width:0;flex:1;display:grid;justify-items:center;gap:4px;line-height:16px;font-weight:620;font-size:13px;border-radius:8px;padding:6px 0}
+.drawLane b{display:grid;place-items:center;width:27px;height:27px;border:1.5px solid #d7e9f4;border-radius:50%;font-size:15px}
+.drawLane .runHere{background:#ff914a;color:#0b2232}
+.drawLane .runHere b{border-color:transparent}
+.drawLane .runDone b{background:#9bf1c4;color:#103b2f}
+.drawLane.shoulderLane{background:#405969}
+.drawLane+.drawLane:before{content:"";position:absolute;left:-1px;top:0;bottom:0;width:2px;z-index:1;background:#edf3f6}
+.drawLane.dashedEdge:before{background:repeating-linear-gradient(#d7e4eb 0 9px,transparent 9px 17px)}
+.drawLane.centreLine:before{width:5px;left:-2.5px;background:linear-gradient(to right,#ffda73 0 2px,transparent 2px 3px,#ffda73 3px)}
+#routePanel #routeNow{margin-bottom:2px}
+#routeHint{font-size:15px;line-height:1.5;margin-bottom:10px;color:#39566c}
+#outStep{font-size:18px;font-weight:640;margin:6px 0 10px}
+#outLayout{margin-top:9px;min-height:46px;border:1px solid #ffffff85;background:transparent;color:white}
+#outLayout[hidden],#outStep[hidden]{display:none!important}
+#areaPreview{margin:14px 0}
+#outcome.passed:has(#outStep:not([hidden])) .bigSign{width:min(27vw,126px);height:auto;margin:5px auto 8px}
+@media(max-width:560px){
+ #outcome.passed:has(#outStep:not([hidden])){justify-content:flex-start;padding-top:max(15px,env(safe-area-inset-top))}
+ #outcome.passed:has(#outStep:not([hidden])) #outPrimary{margin-top:6px}
+ #outcome.passed:has(#outStep:not([hidden])) h2{font-size:29px;margin:6px 0 12px}
+ #body .runBox #runHint{margin:7px 0 4px}
+ #body .runBox .incDiff{margin:2px 0}
+ #body #quickNote{margin-top:0}
+ #body .roadFields label{min-height:43px}
+}
+
+
+/* Site status, skipping, moving and target size */
+#fieldStatus{display:flex;flex-wrap:wrap;gap:8px;padding:12px 0 2px}
+#fieldStatus button{flex:1 1 auto;min-height:46px;padding:8px 14px;border-radius:12px;border:1px solid #cbd9e1;background:#fff;color:#1c3b4f;font-size:15px;font-weight:600}
+#fieldStatus .good{background:#e2f6ec;border-color:#a8dcc3;color:#0d5238}
+#fieldStatus .good:before{content:'✓ '}
+#fieldStatus .warn{background:#fff0d1;border-color:#ecc67a;color:#6b4006}
+.drawLane [data-key]{cursor:pointer;min-height:56px}
+#routePanel .runSkip b,.drawLane .runSkip b{background:#5d7180;color:#fff;border-color:transparent}
+.drawLane .runSkip{color:#b5c4ce}
+.stopRow{margin:4px 0 8px}.stopRow .btn{min-width:56px;font-size:24px}.stopRow b{font-size:18px}
+.skipGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 18px}#body .skipGrid button{min-height:54px;font-size:16px}
+.runExtras{display:grid;gap:8px;border-top:1px solid #dce3ea;padding-top:14px}
+#outMore{margin-top:9px;min-height:52px;border:1px solid #ffffff85;background:transparent;color:white;font-size:17px}
+#outMore[hidden],#routeMore[hidden]{display:none!important}
+#outGPS.gpsWarn{background:#ffe1a1;color:#4b2d00;border-radius:12px;padding:10px 14px;font-weight:600}
+.sizeCheck{background:#fff6e5;border:1px solid #ecc67a;border-radius:14px;padding:14px;margin:14px 0}.sizeCheck h3{margin:0 0 6px}.sizeCheck p{margin:0 0 10px;font-size:15px;line-height:1.45}.sizeCheck input{font-size:20px;min-height:52px}
+.sizeCheck .fieldWarn:empty,#manualWarn:empty{display:none}.fieldWarn{color:#9c321a;font-weight:600}
+.steps{padding-left:22px;font-size:17px;line-height:1.5}.steps li{margin:10px 0}
+#scanner.aimed .bounds i{border-color:#4be39b}#scanner.aimed #shutter{box-shadow:0 0 0 6px #4be39b}
+#close{min-width:48px;min-height:48px}#body button,#runStartBtn{min-height:48px}#nativeShot,#stopScan{min-height:48px;min-width:48px}
+#outcome.passed #outMessage{font-size:21px}
+#modal{max-height:calc(100dvh - 20px)}
+.bar{padding-top:env(safe-area-inset-top)}
+@media(max-width:680px){.toolrow button,.zoom button{min-width:44px;min-height:44px}#toast{bottom:max(18px,env(safe-area-inset-bottom))}}

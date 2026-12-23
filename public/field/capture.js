@@ -1,0 +1,277 @@
+'use strict';
+// One shutter action, three independently calibrated frames. Only the best
+// representative image and the measurement audit stay in the field record.
+let captureSession=null;
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function disposeCamera(s){
+ if(!s)return;
+ s.stream?.getTracks().forEach(t=>t.stop());
+ if(s.video)s.video.srcObject=null;
+ s.stream=null;
+}
+function endCapture(s=captureSession){
+ if(!s)return;
+ disposeCamera(s);s.cancelled=true;clearInterval(s.aim);if(!s.locator?.shot)s.locator?.finish();s.worker?.terminate();s.worker=null;s.abort?.();
+ if(captureSession===s){captureSession=null;$('scanner').close()}
+}
+function alive(s){
+ if(s.cancelled||s!==captureSession)throw Error('cancelled')
+}
+function openScanner(){
+ if(busy)return toast('Wait for the current scan to finish.');
+ const targets=()=>{pairChecked=!!targetToday('pair');frameChecked=!!targetToday('frame');return pairChecked||frameChecked};
+ replace(()=>targets()?launchScanner(false):openFrame(()=>launchScanner(false)))
+}
+function resetScanner(s){
+ $('processing').hidden=true;$('scanner').classList.remove('aimed');
+ $('liveMessage').textContent='Starting rear camera…';
+ $('liveMode').textContent='Camera';
+ $('shutter').disabled=true;
+ $('shutter').hidden=false;
+ $('workBar').hidden=true;
+ 
+ $('nativeShot').hidden=!!s.simulation;$('liveView').hidden=false;
+ $('livePreview').hidden=true;
+ $('liveTips').textContent=s.slot?routeLine(s.slot)+' · '+s.slot.number+' of '+s.slot.total+' · '+stepNote(routeProgress.group,s.slot):'Centre the patch. Keep both targets or the full frame visible.';
+ $('liveCounter').textContent='';
+ 
+ $('shots').innerHTML=[1,2,3].map(i=>'<div id="shot'+i+'"><span>'+i+'</span></div>').join('');
+ $('scanner').showModal();
+}
+async function launchScanner(simulation){
+ if(captureSession)return;
+ if(!simulation&&!routeCanStart())return;
+ const s={slot:simulation?null:routeProgress?.slot,tool:currentTool(),video:$('liveView'),simulation,worker:null};
+ captureSession=s;resetScanner(s);
+ if(simulation)return takeSeries(s);
+ s.locator=pref('autoGPS')==='0'?null:startLocator();
+ try{
+  if(!navigator.mediaDevices?.getUserMedia)throw Error('unavailable');
+  const stream=await navigator.mediaDevices.getUserMedia({
+    audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1440}}
+  });
+  if(s.cancelled){stream.getTracks().forEach(t=>t.stop());return}
+  s.stream=stream;s.track=stream.getVideoTracks()[0];
+  s.video.srcObject=stream;
+  await s.video.play();alive(s);await newFrame(s);alive(s);
+  if(s.track.getSettings?.().facingMode==='user')throw Error('front');
+  try{s.plan=exposurePlan(s.track.getCapabilities?.(),s.track.getSettings?.())}catch{}
+  $('liveMode').textContent='Patch camera';
+  $('liveMessage').textContent='Hold steady and tap once';
+  $('shutter').disabled=false;
+  s.track.onmute=()=>{if(s.stream&&!s.taking){$('shutter').disabled=true;$('liveMessage').textContent='Camera paused by the phone…'}};
+  s.track.onunmute=()=>{if(s.stream&&!s.taking){$('shutter').disabled=false;$('liveMessage').textContent='Hold steady and tap once'}};
+  aimGuide(s);
+  s.track.onended=()=>{if(!s.cancelled&&s.stream)cameraError(s,Error('ended'))};
+ }catch(e){if(!s.cancelled)cameraError(s,e)}
+}
+function cameraError(s,err){
+ endCapture(s);
+ if(s.simulation)return toast('Could not complete the test sequence.');
+ modal('Live capture unavailable','<p>'+(
+  err.name==='NotAllowedError'?'Camera access is blocked. On your iPhone open Settings, find Safari, tap Camera and choose Allow. Then come back and tap Try again.':
+  err.message==='front'?'The browser offered the front camera. Use the phone camera to select the rear lens.':
+  err.message==='duplicate'?'The camera returned a frozen image. Hold the phone steady and retry.':
+  err.message==='resolution'?'The camera changed orientation or resolution. Keep the phone in one orientation and try again.':
+  'The camera did not start. Close other apps that use the camera, then tap Try again.')+'</p><p>You can also use the normal phone camera. It takes one photo instead of three, so check the reading.</p><div class="actions"><button id="reopen" class="btn primary">Try again</button><button id="native" class="btn">Single photo</button><button id="chooseExisting" class="btn">Import</button></div>');
+ on('reopen',()=>{closeM();launchScanner(false)});
+ on('native',()=>{closeM();$('camera').click()});
+ on('chooseExisting',()=>{closeM();$('file').click()})
+}
+// Say which squares can be seen before the shot, not after it. This is a guide
+// only. The full checks still run on every photo.
+function aimGuide(s){
+ const small=canvasFor(1,1),g=small.getContext('2d',{willReadFrequently:true});let wait=0;
+ s.aim=setInterval(()=>{
+  if(s.cancelled||s.taking||!s.stream)return clearInterval(s.aim);
+  if(wait-->0||s.video.readyState<2||s.track.muted)return;
+  const began=performance.now(),k=Math.min(1,960/Math.max(s.video.videoWidth,s.video.videoHeight)),w=Math.round(s.video.videoWidth*k),h=Math.round(s.video.videoHeight*k);
+  if(!w||!h)return;
+  if(small.width!==w||small.height!==h){small.width=w;small.height=h}
+  g.drawImage(s.video,0,0,w,h);
+  const data=g.getImageData(0,0,w,h).data,gray=new Float32Array(w*h);
+  for(let i=0;i<gray.length;i++)gray[i]=(data[4*i]+2*data[4*i+1]+data[4*i+2])/4;
+  const found=marker(gray,w,h),pair=found.filter(t=>t.pocket).length,ready=pair===2||found.length===8;
+  $('scanner').classList.toggle('aimed',ready);
+  $('liveMessage').textContent=ready?'Squares found. Hold flat and still, then tap':pair===1?'Only one square in view':'Show both squares';
+  // Leave the phone most of the time to draw the camera.
+  wait=Math.ceil((performance.now()-began)/120)
+ },450)
+}
+function newFrame(s){
+ const video=s.video;
+ return new Promise((resolve,reject)=>{
+  const timeout=setTimeout(()=>reject(Error('timeout')),2500);
+  const done=()=>{clearTimeout(timeout);resolve()};
+  if(video.requestVideoFrameCallback)video.requestVideoFrameCallback(done);
+  else{
+   const previous=video.currentTime,start=performance.now();
+   function check(){
+    if(video.readyState>=2&&video.currentTime>previous)return done();
+    if(!s.cancelled&&performance.now()-start<2500)requestAnimationFrame(check)
+   }
+   check()
+  }
+ })
+}
+function canvasFor(w,h){const a=document.createElement('canvas');a.width=w;a.height=h;return a}
+function snapshotFrame(s,index){
+ let canvas,data,w,h;
+ if(s.simulation){
+  const name=(s.simulation==='fault'?['pair','pairBlocked','pairShade']:['pair','pairCloud','pairShade'])[index];
+  ({data,w,h}=fixture(name));canvas=canvasFor(w,h);
+  canvas.getContext('2d').putImageData(new ImageData(data,w,h),0,0)
+ }else{
+  const video=s.video,ratio=Math.min(1,1920/Math.max(video.videoWidth,video.videoHeight));
+  w=Math.round(ratio*video.videoWidth);h=Math.round(ratio*video.videoHeight);
+  if(!w||!h||s.dimensions&&s.dimensions!==w+'x'+h)throw Error('resolution');
+  s.dimensions=w+'x'+h;
+  canvas=canvasFor(w,h);const context=canvas.getContext('2d',{willReadFrequently:true});
+  context.drawImage(video,0,0,w,h);
+  data=context.getImageData(0,0,w,h).data
+ }
+ const thumb=canvasFor(126,92);
+ thumb.getContext('2d').drawImage(canvas,0,0,126,92);
+ const preview=thumb.toDataURL('image/jpeg',.8);
+ const el=$('shot'+(index+1));el.style.backgroundImage='url('+preview+')';el.classList.add('taken');
+ return {canvas,data,w,h,preview}
+}
+function samePixels(a,b){
+ if(a.length!==b.length)return false;
+ for(let i=0;i<a.length;i+=4)if(a[i]!==b[i]||a[i+1]!==b[i+1]||a[i+2]!==b[i+2])return false;
+ return true
+}
+async function expose(s,ev){
+ await s.track.applyConstraints({advanced:[{exposureCompensation:ev}]});
+ await pause(250);alive(s);await newFrame(s);
+ const actual=s.track.getSettings().exposureCompensation;
+ if(!Number.isFinite(actual)||Math.abs(actual-ev)>.08)throw Error('unsupported');
+ return actual
+}
+async function collect(s){
+ const frames=[];
+ s.mode=s.simulation?'Simulation':'Automatic burst';
+ if(s.plan){
+  const original=s.plan[0];
+  try{
+   for(let i=0;i<3;i++){
+    alive(s);$('liveMessage').textContent='Hold steady · '+(i+1)+' of 3';
+    const ev=await expose(s,s.plan[i]);alive(s);
+    frames.push({...snapshotFrame(s,i),ev})
+   }
+   s.mode='Exposure bracket';
+   return frames
+  }catch(e){
+   alive(s);frames.length=0;s.plan=null;
+   try{await expose(s,original)}catch{}
+   $('liveMode').textContent='Automatic burst';
+  }
+ }
+ for(let i=0;i<3;i++){
+  alive(s);$('liveMessage').textContent='Hold steady · '+(i+1)+' of 3';
+  if(!s.simulation){await pause(100);await newFrame(s);alive(s)}
+  else await pause(90);
+  alive(s);
+  frames.push(snapshotFrame(s,i))
+ }
+ return frames
+}
+function analyseOne(s,shot){
+ return new Promise((resolve,reject)=>{
+  if(!s.worker){
+   try{s.worker=new Worker('scan-worker.js')}catch{}
+  }
+  const fallback=()=>{
+   s.worker?.terminate();s.worker=null;
+   if(s.cancelled)return reject(Error('cancelled'));
+   try{const bytes=shot.data.byteLength?shot.data:shot.canvas.getContext('2d').getImageData(0,0,shot.w,shot.h).data;resolve(analyseBurstFrame(bytes,shot.w,shot.h))}catch(e){reject(e)}
+  };
+  if(!s.worker)return fallback();
+  let done=false;
+  const timeout=setTimeout(()=>{if(!done){done=true;reject(Error('Scan timeout'))}},22000);
+  s.abort=()=>{clearTimeout(timeout);reject(Error('cancelled'))};
+  s.worker.onmessage=e=>{
+   if(done)return;done=true;clearTimeout(timeout);s.abort=null;
+   if(e.data.error)fallback();else resolve(e.data)
+  };
+  s.worker.onerror=event=>{event.preventDefault();if(!done){done=true;clearTimeout(timeout);s.abort=null;fallback()}};
+  s.worker.postMessage({w:shot.w,h:shot.h,data:shot.data},[shot.data.buffer])
+ })
+}
+async function takeSeries(s){
+ if(!s||s.taking)return;
+ s.taking=true;
+ try{s.worker=new Worker('scan-worker.js')}catch{}
+ $('shutter').disabled=true;$('shutter').hidden=true;$('workBar').hidden=false;
+ $('workFill').style.width='5%';$('liveCounter').textContent='';
+ if(s.simulation){$('liveMode').textContent='Simulated burst';$('liveView').hidden=true}
+ try{
+  const capturedAt=now(),frames=await collect(s);alive(s);
+  if(!s.simulation&&frames.some((f,i)=>frames.slice(0,i).some(a=>samePixels(a.data,f.data))))throw Error('duplicate');
+  $('processing').hidden=false;$('liveMessage').textContent='Checking photo…';
+  const frozen=$('livePreview');frozen.width=frames[0].w;frozen.height=frames[0].h;
+  frozen.getContext('2d').drawImage(frames[0].canvas,0,0);frozen.hidden=false;s.video.hidden=true;
+  disposeCamera(s);
+  const fix=s.locator?s.locator.take():null;
+  $('liveMode').textContent=s.mode;
+  $('liveTips').textContent=fix?'Photos taken. Stay at the patch for GPS.' : 'Photos taken. You can lower the phone.';
+  const rows=[],scans=[];
+  for(let i=0;i<3;i++){
+   $('liveMessage').textContent='Checking edges · '+(i+1)+' of 3';
+   $('workFill').style.width=(15+27*i)+'%';
+   await pause(15);alive(s);
+   const {scan,sample}=await analyseOne(s,frames[i]);alive(s);
+   frames[i].data=null;
+   scans.push(scan);rows.push({...sample,ev:frames[i].ev,preview:frames[i].preview});
+   $('shot'+(i+1)).classList.add(sample.ds?'accepted':'rejected');
+   if(!s.simulation&&!sample.ds){
+    for(let k=i+1;k<3;k++)rows.push({ds:null,reason:'skipped',preview:frames[k].preview,ev:frames[k].ev});
+    $('liveMessage').textContent='Retake needed';
+    break
+   }
+  }
+  const vol=s.simulation?50:s.tool.vol,result=compareBurst(rows,vol);
+  let pick=rows.findIndex(r=>!r.ds);
+  if(pick<0){
+   const rate=r=>r.ds.reduce((sum,d,j)=>sum+Math.abs(d-med(rows.map(v=>v.ds[j]))),0);
+   const scores=rows.map(rate);pick=scores.indexOf(Math.min(...scores))
+  }
+  $('workFill').style.width='100%';$('liveMessage').textContent=result.ok?'Three checks complete':'Review required';
+  const chosen=frames[pick];
+  for(const f of frames)if(f!==chosen){f.canvas.width=0;f.data=null}
+  const file=await new Promise(resolve=>chosen.canvas.toBlob(resolve,'image/jpeg',.92));
+  alive(s);if(!file)throw Error('encode');
+  const audit={mode:s.mode,rows,pick,capturedAt,simulation:!!s.simulation};
+  endCapture(s);
+  acceptFile(file,s.simulation?'simulation':'camera',null,{slot:s.slot,audit,fix,tool:s.tool,scan:scans[pick],w:chosen.w,h:chosen.h})
+ }catch(e){if(!s.cancelled)cameraError(s,e)}
+}
+function showBurst(){
+ const b=m.burst;if(!b)return;
+ const checked=compareBurst(b.rows,m.vol),confirmed=m.spacingChecked;
+ const table=b.rows.map((r,i)=>'<tr><th>'+(i+1)+(i===b.pick?' *':'')+'</th>'+(!r.ds||!confirmed?'<td colspan="4">'+esc(!r.ds?(reasons[r.reason]?.[0]||'Retake'):'Confirm target size')+'</td>':r.ds.map(d=>'<td>'+format(d)+'</td>').join(''))+'</tr>').join('');
+ modal('Three-frame check','<p>'+esc(b.mode)+' · '+(checked.ok?'Consistent readings':'Retake required')+'</p><div class="proofs">'+b.rows.map((r,i)=>'<div><img alt="Frame '+(i+1)+'" src="'+esc(r.preview)+'"><small>'+(Number.isFinite(r.ev)?format(r.ev,2)+' EV':'Frame '+(i+1))+'</small></div>').join('')+'</div><table class="audit"><thead><tr><th>Shot</th><th>D1</th><th>D2</th><th>D3</th><th>D4</th></tr></thead><tbody>'+table+'</tbody></table><p>* Image used for the overlay. Readings are in mm.'+(b.rows.some(r=>r.lightingCheck)?' Mixed light triggered an extra shadow-corrected edge check.':'')+'</p><p>All three shots must pass. The largest difference allowed is '+MAX_AXIS_RANGE_MM+' mm per diameter and '+MAX_DEPTH_RANGE_MM+' mm or '+100*MAX_DEPTH_RANGE+'% in depth. These experimental limits check consistency, not accuracy.</p><button id="returnBurst" class="btn dark full">Done</button>');
+ on('returnBurst',closeM)
+}
+function renderBurst(){
+ const panel=$('burstInfo');
+ panel.hidden=!m.burst;
+ if(!m.burst)return;
+ const verdict=compareBurst(m.burst.rows,m.vol);
+ panel.classList.toggle('failed',!verdict.ok);panel.classList.toggle('pendingScale',!m.spacingChecked);
+ panel.innerHTML=icon('layers')+'<span>'+esc(m.burst.mode)+' · '+(verdict.ok?'3 shots agree':'Retake required')+'</span><b>Details</b>';
+ panel.onclick=showBurst;
+}
+on('capture',openScanner);on('another',openScanner);
+on('stopScan',()=>{pendingPosition='';endCapture()});
+on('shutter',()=>takeSeries(captureSession));
+on('nativeShot',()=>{endCapture();$('camera').click()});
+$('scanner').addEventListener('cancel',e=>{e.preventDefault();endCapture()});
+// Once the three frames are taken, let the check finish if the phone is locked.
+let cameraClosed=false;
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){if(captureSession?.stream){cameraClosed=true;endCapture()}}
+ else if(cameraClosed){cameraClosed=false;toast('Camera closed while you were away. Tap Capture to start again.')}
+});
+window.addEventListener('pagehide',()=>{if(captureSession?.stream)endCapture()});
+
