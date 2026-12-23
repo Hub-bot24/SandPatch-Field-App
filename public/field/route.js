@@ -242,7 +242,7 @@ function routeSaved(row){
  const next=routeProgress.slot,v=values(row.m),change=next&&next.direction!==s.direction;
  const p=routeActive(),boundary=stopFinished(p,routeProgress);
  const label=next?(next.station!==s.station?'Next stop · ':change?'Change to ':'Next · ')+next.position+(next.chain===''?'':' · CH '+next.chain):'Run complete';
- displayOutcome('passed','Saved on device',format(v.depth,2)+' mm · '+routeLine(s),label,()=>next?openScanner():homeScreen());
+ displayOutcome('passed','Saved on device',format(v.depth,2)+' mm · '+routeLine(s),label,()=>next?nextTest():homeScreen());
  $('outTurn').hidden=!boundary;
  if(boundary){
   $('outTurn').textContent='Finish run';

@@ -104,15 +104,27 @@ on('axis',()=>{hidden=false;stopScale();defaultView();update()});
 on('undo',()=>{if(historyStack.length){m=historyStack.pop();stopScale();setInputs()}});
 on('reset',()=>{snapshot();let {axes,tag,scale,ready,weak,mm,manual,mixed,frame,mode}=cp(original);Object.assign(m,{axes,tag,scale,ready,weak,mm,manual,mixed,frame,mode,altered:false});stopScale();hidden=false;defaultView();update()});
 $('volume').oninput=()=>{m.vol=+$('volume').value;dirty=true;m.checked=false;update()};
-on('edit',()=>{
+// A patch can be done with no printed squares: one photo for the record, then
+// four diameters read with a ruler or tape.
+let rulerNext=false,rulerWay=false;
+function rulerTest(){
+ if(busy)return toast('Wait for the current scan to finish.');
+ if(!routeCanStart())return;
+ replace(()=>{rulerNext=rulerWay=true;$('camera').click()})
+}
+// The next spot is done the same way as the last one.
+function nextTest(){rulerWay?rulerTest():openScanner()}
+on('rulerShot',rulerTest);
+on('edit',()=>typeDiameters());
+function typeDiameters(ruler=false){
  let {ds}=values(m);
- modal('Four diameters','<p>Optional fallback for four independently measured diameters in millimetres. All four values are required.</p><div class="form">'+ds.map((d,i)=>'<label>D'+(i+1)+' · '+i*45+'°<input type="number" inputmode="decimal" min="0.01" step="any" id="d'+i+'" placeholder="'+format(d)+'" value="'+(m.manual[i]??'')+'"></label>').join('')+'</div><p id="manualWarn" class="fieldWarn" role="alert"></p><div class="actions"><button class="btn dark" id="setD">Apply readings</button><button class="btn" id="allAuto">Use photo</button></div>');
+ modal('Four diameters','<p>'+(ruler?'Measure across the sand with a ruler or tape, in millimetres. Measure straight across first, then turn 45° each time.':'Optional fallback for four independently measured diameters in millimetres. All four values are required.')+'</p><div class="form">'+ds.map((d,i)=>'<label>D'+(i+1)+' · '+i*45+'°<input type="number" inputmode="decimal" min="0.01" step="any" id="d'+i+'" placeholder="'+format(d)+'" value="'+(m.manual[i]??'')+'"></label>').join('')+'</div><p id="manualWarn" class="fieldWarn" role="alert"></p><div class="actions"><button class="btn dark" id="setD">Apply readings</button><button class="btn" id="allAuto">'+(ruler?'Not now':'Use photo')+'</button></div>');
  on('setD',()=>{let vals=ds.map((_,i)=>$('d'+i).value===''?null:+$('d'+i).value);if(vals.some(x=>!(x>0&&x<10000)))return toast('Enter all four diameters in millimetres.');
   const doubt=manualDoubt(vals),button=$('setD');
   if(doubt&&button.dataset.sure!==vals.join()){button.dataset.sure=vals.join();button.textContent='Use these readings';$('manualWarn').textContent=doubt;return}
   snapshot();m.manual=vals;closeM();update();if(!m.sample&&!recordId)saveRecord()});
- on('allAuto',()=>{snapshot();m.manual=[null,null,null,null];closeM();update()})
-});
+ on('allAuto',()=>{if(ruler)return closeM();snapshot();m.manual=[null,null,null,null];closeM();update()})
+}
 function manualDoubt(v){
  const low=Math.min(...v),high=Math.max(...v);
  return low<80?'A patch under 80 mm is very small. Check you entered millimetres.':high>600?'A patch over 600 mm is very large. Check the readings.':high>low*1.25?'These diameters differ by more than 25%. Check for a typing mistake.':''
@@ -150,6 +162,7 @@ function acceptFile(photo,sourceType,saved,series=null){
  if(!saved&&photo.type&&!/^image\/(png|jpeg|jpg|webp|avif|gif|heic|heif|bmp)$/i.test(photo.type))return toast('Use a JPEG, PNG or iPhone photo.');
  const fieldInput=!saved&&['file','camera'].includes(sourceType);
  if(fieldInput&&!series&&!routeCanStart())return;
+ const byRuler=rulerNext&&sourceType==='camera'&&!series;rulerNext=false;
  const assigned=fieldInput?(series?series.slot:routeProgress?.slot):null;
  const seq=++loadSeq;$('locate').disabled=false;
  busy=true;showWork();$('loading').hidden=false;
@@ -189,7 +202,8 @@ function acceptFile(photo,sourceType,saved,series=null){
    else if(photoGate(m)!=='spacing')getGPS(series.fix)
   }
   await autoResult(series.fix)
- }else if(sourceType==='camera'&&!m.gps&&pref('autoGPS')!=='0')getGPS()
+ }else if(sourceType==='camera'&&!m.gps&&pref('autoGPS')!=='0')getGPS();
+ if(byRuler)typeDiameters(true)
  }catch(e){toast('Unable to analyse this image. Try a smaller JPEG.');console.error(e)}
  finally{busy=false;$('loading').hidden=true;URL.revokeObjectURL(url)}
  };
