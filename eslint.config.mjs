@@ -23,6 +23,8 @@ const eslintConfig = defineConfig([
     // lib/measurement/ocrRuler.ts for what these are and why they're
     // vendored rather than fetched from a CDN.
     "public/vendor/**",
+    // SandPatch Field v8, a separate plain JavaScript app served at /field/.
+    "public/field/**",
   ]),
 ]);
 

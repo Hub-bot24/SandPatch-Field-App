@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#102232"><title>SandPatch Field</title><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="SandPatch"><meta name="apple-mobile-web-app-status-bar-style" content="black"><meta name="format-detection" content="telephone=no"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="field.css"><link rel="stylesheet" href="premium.css"></head>
+<body>
+<header><div class="wrap bar"><div class="brand"><svg width="40" height="40" viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="11" fill="#ff823d"/><g stroke="#112435" stroke-width="2.5"><circle cx="20" cy="20" r="11"/><path d="M20 5v7m0 16v7M5 20h7m16 0h7M13 27l14-14"/></g></svg>SandPatch</div>
+<nav><button id="analyse" class="on" data-i="scan">Field</button><button id="register" data-i="book">Register</button><button id="equipment" data-i="tool">Spreaders</button><button id="guide" data-i="frame">Targets</button></nav>
+<div class="profile"><button id="storage" data-i="drive"><span id="network">Device storage</span></button><button id="user" aria-label="Tester and preferences">?</button></div></div></header>
+<main class="wrap">
+<section id="work" class="starting">
+<div id="routePanel" hidden><div class="row"><b id="routeLabel"></b><button id="routeOptions" class="textBtn">Manage run</button></div><strong id="routeNow" aria-live="polite"></strong><div id="routeHint"></div><div id="routeStrip"></div><div class="row"><span id="routeCount"></span><button id="routeMore" class="textBtn">Skip or change spot</button><button id="routeShoulder" class="textBtn">Lanes &amp; shoulders</button></div><button class="btn full" id="runTurn" hidden>Finish run</button></div>
+<div id="launch">
+<div class="row pageTitle"><h1>Field workspace</h1><span id="today"></span><button class="btn dark" id="routeSetup" data-i="layers">Set up road run</button></div>
+<div class="captureCard"><div class="intro">
+<div class="eyebrow"><i></i> Sand patch test</div>
+<h2>New patch</h2><p>Lay a printed square each side of the patch. Tap once for three checked shots.</p>
+<div class="actions"><button id="begin" class="btn primary" data-i="camera">Capture patch</button><button class="btn glass" id="choose" data-i="image">Import photo</button></div>
+</div><div class="art" role="img" aria-label="Illustration of four diameter measurements across a sand patch"></div></div>
+<div id="fieldStatus" role="status"></div><div class="quick"><button id="how" data-i="frame">Target setup</button><button id="simulate" data-i="layers">Test a scan</button><button id="bringExample" data-i="image">Field example</button></div>
+</div>
+<div class="heading"><div class="headname"><h1>Patch analysis</h1><button class="session" id="job" data-i="pin">Set up road</button></div><div class="actions"><button class="btn" id="import" data-i="image">Import photo</button><button class="btn primary" id="capture" data-i="camera">Capture patch</button></div></div>
+<input type="file" accept="image/*" id="file" hidden><input type="file" accept="image/*" capture="environment" id="camera" hidden>
+<div class="assignment"><button id="equipmentLine" class="textBtn"></button><button id="goHome" class="textBtn" data-i="scan">New test</button></div><div class="upper">
+<div class="panel visual" id="visual">
+<div id="frame"><div id="wash"></div><canvas id="scene" aria-label="Photograph with four editable diameter axes"></canvas>
+<div class="overlay filetag"><span data-i="image"></span><span id="filename">Example photo</span></div>
+<div class="tools"><button class="overlay" id="light" data-i="sun" aria-label="Lift shadows" title="Lift shadows for inspection"></button><button id="hide" class="overlay" data-i="eye" aria-label="Toggle measurement overlay" title="Toggle measurements"></button><button id="expand" class="overlay" data-i="expand" aria-label="Expand photograph" title="Expand photograph"></button></div>
+<button id="try" class="overlay" data-i="layers">Try clean scan</button><div class="overlay zoom"><button id="minus" data-i="minus" aria-label="Zoom out"></button><button id="percent" title="Reset view">100%</button><button id="plus" data-i="plus" aria-label="Zoom in"></button><button id="fit" data-i="fit" aria-label="Fit full photo" title="Fit full photo"></button></div>
+<div id="loading" hidden>Reading photograph…</div></div>
+<div class="toolrow"><button id="axis" class="mode selected" data-i="diameter">Diameters</button><button id="scale" class="mode" data-i="frame">Targets</button><button id="auto" class="mode" data-i="scan">Rescan</button><span></span><button id="undo" data-i="undo" aria-label="Undo adjustment" title="Undo"></button><button id="reset" data-i="reset" aria-label="Reset measurements" title="Reset"></button></div>
+<div hidden id="scalePanel"><input id="known"><button id="apply"></button><button id="cancelScale"></button></div>
+<div class="hint" id="hint"></div>
+</div>
+<aside class="panel result">
+<div class="row"><h2>Texture depth</h2><span id="status" class="pill">Review needed</span></div>
+<div class="mainValue" id="mainValue"><strong id="depth">—</strong> <span id="mmUnit">mm</span><button id="formula" class="iBtn" data-i="info" aria-label="Calculation details"></button></div>
+<button id="burstInfo" hidden></button><div class="scanchecks" id="checks"></div><div class="metrics"><div><div class="secondary">Mean diameter</div><b id="mean">—</b></div><div><label for="volume">Sand volume</label><div class="vol"><input id="volume" inputmode="decimal" type="number" min="0.01" max="1000" step="any" value="50"> mL</div></div></div>
+<button id="testTool"></button><div class="row dhead"><h3>Diameter readings</h3><button class="textBtn" id="edit" data-i="pencil">Manual</button></div>
+<div id="readings"></div>
+<button class="alert" id="alert"></button>
+<button id="save" class="btn dark full" data-i="save">Save test</button>
+</aside>
+</div>
+<div id="setup">
+<div class="panel equipmentCard"><div class="row"><h2>Active spreader</h2><button class="textBtn" id="switchKit">Switch</button></div>
+<div class="kitTop"><img src="spreader.svg" alt=""><div><strong id="kitName"></strong><button id="kitNumber" type="button"><span id="kitCode">Add spreader number</span><span data-i="pencil"></span></button><p id="kitMeta"></p></div></div><div id="kitData"></div>
+<button class="btn full" id="changeKit" data-i="pencil">Edit measurements</button></div>
+<div class="panel road" id="roadPanel"><div class="row"><h2 data-i="pin">Road position</h2><span id="progress"></span><button class="btn small" data-i="locate" id="locate">Use GPS</button></div>
+<div id="gps" class="secondary"></div>
+<div class="roadgrid">
+<div><div class="row"><h3 id="station">Cross-section</h3><button id="layout" class="textBtn" data-i="settings">Layout</button></div>
+<div id="profile"></div><div class="row" id="roadstatus"></div><div id="nextStation"></div></div>
+<div class="form">
+<label>Road name<input id="road" placeholder="Enter road name"></label><label>Chainage (m)<input type="number" id="chain" step="any" placeholder="e.g. 125"></label>
+<label>Direction<input id="direction" placeholder="e.g. Increasing"></label><label>Offset (m)<input type="number" step="any" id="offset" placeholder="From control line"></label>
+</div></div></div>
+</div>
+<div id="storageBar" class="panel"><div><h2 data-i="drive">Field records</h2><p id="dbState" role="status">Checking device…</p></div><div class="actions"><button id="backups" class="btn">Backup & restore</button><button id="excelHome" class="btn dark" data-i="download" disabled>Download Excel</button><button class="btn primary" id="zipHome" data-i="download" disabled>Export job</button></div></div>
+<div class="panel details" id="details"><div class="row"><h2 data-i="clipboard">Test details</h2><button id="sample" class="textBtn">Load example</button></div><div class="form">
+<label>Project<input id="project" placeholder="Project name"></label><label>Lot number<input id="lot" placeholder="Lot ID"></label><label>Tester<input id="tester" placeholder="Name"></label><label>Test date & time<input id="date" type="datetime-local"></label>
+<label>Surface<input id="surface" placeholder="Seal type / stone size"></label><label>Lighting<select id="lighting"><option>Unconfirmed</option><option>Direct sun</option><option>Overcast</option><option>Mixed shade</option><option>Deep shade</option></select></label>
+<label class="notes">Field notes<textarea id="notes" placeholder="Observations, control line or reference marks"></textarea></label></div>
+<div class="bottom"><button id="save2" class="btn dark" data-i="save">Save test</button></div></div>
+</section>
+<section id="log" hidden><div class="heading"><h1>Test register</h1><div class="actions"><button class="btn" data-i="download" id="csv">CSV</button><button class="btn dark" data-i="download" id="xlsx" disabled>Excel</button><button class="btn dark" id="zipLog" disabled>Export job</button><button class="btn primary" data-i="camera" id="another">Capture patch</button></div></div>
+<div class="panel records"><div id="stats"></div><div id="filters"><button data-filter="all" class="selected">All tests</button><button data-filter="photo">Photo</button><button data-filter="hand">Manual</button><button data-filter="draft">Retakes</button></div><div class="row"><input type="search" id="query" aria-label="Search road, lot, test ID or spreader number" placeholder="Search tests or spreaders"><span id="count"></span></div><div id="rows"></div></div></section>
+<footer>SandPatch Field <span>Experimental photo measurements · Device storage</span></footer>
+</main>
+<dialog id="modal"><div class="row"><h2 id="mt"></h2><button id="close" data-i="close" aria-label="Close"></button></div><div id="body"></div></dialog>
+<dialog id="scanner" aria-label="Live capture">
+<div class="scanHeader"><button id="stopScan" data-i="close" aria-label="Close camera"></button><strong id="liveMode"></strong><button id="nativeShot">Single photo</button></div>
+<div id="lens"><video id="liveView" muted playsinline autoplay></video><canvas id="livePreview" hidden></canvas><div class="bounds"><i></i><i></i><i></i><i></i></div>
+<div id="processing" hidden role="status"><strong>Captured</strong><span>You can lower the phone</span></div><div id="liveCounter"></div><div id="liveMessage" aria-live="polite"></div></div>
+<div class="liveFoot"><div id="liveTips"></div><div id="shots"></div><button id="shutter" aria-label="Take three frames" disabled><span></span></button><div id="workBar" hidden><div id="workFill"></div></div></div></dialog>
+<dialog id="outcome" aria-labelledby="outTitle" aria-describedby="outMessage">
+<div class="bigSign"><svg viewBox="0 0 100 100" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true"><circle cx="50" cy="50" r="44" stroke-width="5"/><path class="tick" d="M27 50l16 16 31-33"/><path class="bang" d="M50 27v28m0 15v1"/></svg></div>
+<h2 id="outTitle"></h2><div id="outMessage" role="status"></div><div id="outGPS" aria-live="polite"></div>
+<div id="outStep" hidden></div><button id="outPrimary" class="btn full"></button><button class="btn full" id="outMore" hidden>Skip, change spot or fix</button><button class="btn full" id="outLayout" hidden>Lanes &amp; shoulders</button><button class="btn full" id="outTurn" hidden>Finish run</button><button id="outSecondary" class="full"></button></dialog>
+<input hidden id="restoreFile" type="file" ><div id="toast" role="status" hidden></div><div id="print"></div>
+<script src="engine.js"></script><script src="quality.js"></script><script src="burst.js"></script><script src="app.js"></script><script src="equipment.js"></script><script src="excel.js"></script><script src="field.js"></script><script src="capture.js"></script><script src="feedback.js"></script><script src="export.js"></script><script src="route.js"></script><script src="storage.js"></script></body></html>
