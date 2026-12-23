@@ -17,12 +17,7 @@ function endCapture(s=captureSession){
 function alive(s){
  if(s.cancelled||s!==captureSession)throw Error('cancelled')
 }
-function openScanner(){
- rulerWay=false;
- if(busy)return toast('Wait for the current scan to finish.');
- const targets=()=>{pairChecked=!!targetToday('pair');frameChecked=!!targetToday('frame');return pairChecked||frameChecked};
- replace(()=>targets()?launchScanner(false):openFrame(()=>launchScanner(false)))
-}
+function openScanner(){rulerTest()}
 function resetScanner(s){
  $('processing').hidden=true;$('scanner').classList.remove('aimed');
  $('liveMessage').textContent='Starting rear camera…';

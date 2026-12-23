@@ -25,6 +25,9 @@ const reasons={
  spacing:['Confirm scale','Measure your printed target before a depth is shown.'],
  screened:['Photo result','Experimental result. Check the four axes against independent field readings before QA use.']
 };
+// A photo with no scale in it is kept as the record. The readings are typed in.
+const plainPhoto=s=>!s.sample&&!s.burst&&!s.frame?.valid&&!manualComplete(s);
+const whyNot=(s,gate)=>plainPhoto(s)?['Readings needed','Measure across the sand four ways with a ruler or tape, then tap here to type them in.']:reasons[gate];
 function setBackdrop(im){
  const a=document.createElement('canvas');a.width=48;a.height=48;
  a.getContext('2d').drawImage(im,0,0,48,48);
@@ -34,7 +37,7 @@ function paintResult(){
  renderBurst();
  const {depth,ds,mean,hand,gate}=values(m);
  const clear=!!depth;
- const info=reasons[gate],weak=m.weak||[],nMarks=m.frame?.count||0;
+ const plain=plainPhoto(m),info=whyNot(m,gate),weak=m.weak||[],nMarks=m.frame?.count||0;
  $('filename').textContent=m.burst?m.name:m.synthetic?'Simulation · '+(demoLight==='pair'?'Pocket kit':$('lighting').value):m.sample?'Field example':m.name;
  $('try').textContent=m.synthetic?'Field example':'Test a scan';
  $('try').hidden=!m.sample;
@@ -44,20 +47,21 @@ function paintResult(){
  $('depth').textContent=clear?format(depth,2):!m.vol?'Set volume':m.altered?'Guides edited':info[0];
  $('mmUnit').hidden=!clear;
  $('mean').textContent=mean?format(mean)+' mm':'—';
- const labels=hand?['4 manual readings','Photo excluded']:[nMarks+' / '+(m.frame?.compact||!nMarks?2:8)+' targets',m.ready?(8-weak.length)+' / 8 edges':'Edges unclear'];
+ const labels=hand?['4 manual readings','Photo kept as record']:plain?['Photo kept','Type 4 readings']:[nMarks+' / '+(m.frame?.compact||!nMarks?2:8)+' targets',m.ready?(8-weak.length)+' / 8 edges':'Edges unclear'];
  $('checks').innerHTML=labels.map((s,i)=>'<button data-check="'+i+'" class="'+(hand||(i?m.ready&&!weak.length&&!m.altered:m.frame?.valid)?'good':'bad')+'">'+icon(hand||(i?m.ready&&!weak.length&&!m.altered:m.frame?.valid)?'check':'warn')+s+'</button>').join('');
- $('checks').children[0].onclick=hand?()=>$('edit').click():openFrame;
- $('checks').children[1].onclick=hand?showCalculation:()=>inspectAxis(weak.length?weak[0]>>1:active);
+ $('scale').hidden=$('auto').hidden=!m.frame?.valid&&!m.burst;
+ $('checks').children[0].onclick=plain?()=>typeDiameters(true):hand?()=>$('edit').click():openFrame;
+ $('checks').children[1].onclick=plain?()=>typeDiameters(true):hand?showCalculation:()=>inspectAxis(weak.length?weak[0]>>1:active);
  $('readings').innerHTML=ds.map((v,i)=>{
    const bad=!hand&&(!m.ready||weak.some(k=>(k>>1)===i));
-   const label=hand?'Manual':bad?'Obscured':v?'':'No scale';
+   const label=hand?'Manual':plain?'':bad?'Obscured':v?'':'No scale';
    return '<button class="drow '+(active===i?'active':'')+'" data-num="'+i+'" style="--c:'+colors[i]+'"><span class="axisIcon" style="--angle:'+45*i+'deg"></span><b>D'+(i+1)+'</b><span>'+45*i+'°</span>'+(label?'<small class="'+(bad?'flag':'')+'">'+label+'</small>':'')+'<strong>'+(v?format(v)+' <em>mm</em>':'—')+'</strong>'+icon('expand')+'</button>'
  }).join('');
  $('readings').querySelectorAll('button').forEach(b=>b.onclick=()=>inspectAxis(+b.dataset.num));
  let message=hand?'Calculated from four manually entered diameters.':m.synthetic&&clear?'Simulation only. This result is excluded from field records.':m.burst&&!clear&&!hand&&gate==='incomplete'?'An image failed the checks. Open the three-frame details and retake.':m.altered?'Adjusted guides are for inspection only. Rescan to check the original photo.':info[1];
  $('alert').innerHTML=icon(clear?'info':'warn')+'<span>'+message+'</span>';
  $('alert').classList.toggle('clear',clear);
- $('alert').onclick=()=>hand||clear?showCalculation():m.altered?$('auto').click():m.burst&&gate!=='spacing'?showBurst():openFrame();
+ $('alert').onclick=()=>plain?typeDiameters(true):hand||clear?showCalculation():m.altered?$('auto').click():m.burst&&gate!=='spacing'?showBurst():openFrame();
  $('hint').innerHTML=icon('move')+'<span>Tap a diameter to inspect both edges. Pinch or scroll to zoom.</span>';
  $('save').lastChild.textContent=$('save2').lastChild.textContent=m.sample?(m.synthetic?'Try another scan':'Start field test'):recordId?'Update test':clear?'Save test':'Save draft';
  $('save').onclick=()=>m.sample?(m.synthetic?demoMenu():startTest()):saveRecord();
@@ -66,7 +70,7 @@ function paintResult(){
 }
 function showCalculation(){
  const v=values(m);
- modal('Calculation & checks','<div class="eq">D = (D1 + D2 + D3 + D4) / 4<br>MTD = 4,000 × volume (mL) / (π × D²)<br><b>'+(v.depth?format(v.mean,2)+' mm mean · '+m.vol+' mL · '+format(v.depth,2)+' mm depth':'No depth released')+'</b></div><p>'+esc(v.hand?'Four independent entries were used.':reasons[v.gate][1])+'</p>'+(m.frame?.valid?'<p>'+(m.frame.compact?'Difference in apparent target size ':'Largest midpoint discrepancy ')+format(m.frame.residual,2)+' mm. This only checks the frame geometry. It does not establish overall measurement accuracy.</p>':'')+'<p>For field evaluation, pair photo results with independent reference measurements. Use the method specified by your project for acceptance.</p>')
+ modal('Calculation & checks','<div class="eq">D = (D1 + D2 + D3 + D4) / 4<br>MTD = 4,000 × volume (mL) / (π × D²)<br><b>'+(v.depth?format(v.mean,2)+' mm mean · '+m.vol+' mL · '+format(v.depth,2)+' mm depth':'No depth released')+'</b></div><p>'+esc(v.hand?'Four independent entries were used.':whyNot(m,v.gate)[1])+'</p>'+(m.frame?.valid?'<p>'+(m.frame.compact?'Difference in apparent target size ':'Largest midpoint discrepancy ')+format(m.frame.residual,2)+' mm. This only checks the frame geometry. It does not establish overall measurement accuracy.</p>':'')+'<p>For field evaluation, pair photo results with independent reference measurements. Use the method specified by your project for acceptance.</p>')
 }
 function inspectAxis(id){
  active=id;hidden=false;update();
@@ -95,9 +99,8 @@ function kit(type,then){
  const prep=large?'Place the frame flat around one patch. Leave the entire sand edge visible.':'Place both tabs flat on opposite sides, with the patch centred between them. Leave about 30 mm of clear road between the sand and each tab. Keep the spreading cylinder out of the shot.';
  const size=large?'340 mm spacing between adjacent corner centres in both directions':'64 mm outside width and height of both black squares';
  modal('Field kit','<div class="segs"><button id="smallKit" class="'+(!large?'chosen':'')+'">Pocket targets</button><button id="bigKit" class="'+(large?'chosen':'')+'">Full frame</button></div><div class="frameCard '+(large?'':'tabs')+'"><img src="'+file+'" alt="Reference design"><div><b>'+spec+'</b><p>'+detail+'</p></div></div><p>'+prep+' Hold the phone square to the road. Fill the view with the entire setup. Avoid glare.</p><div class="actions"><a class="btn" href="'+file+'" download="'+file+'">Get drawing</a><button class="btn" id="printTag">Print '+(large?'A2':'A4')+'</button></div><p>Use thin, rigid, matte targets. Paper is for trials only.</p>');
- const check='<div class="sizeCheck"><h3>Measure your '+(large?'frame':'squares')+' once a day</h3><p>'+(large?'Measure from the centre of one corner square to the next. It should be 340 mm.':'Measure across the outside of a black square with a steel rule. It should be 64 mm.')+' If it was printed at the wrong size, every depth will be wrong.</p><label>'+(large?'Corner spacing (mm)':'Black square width (mm)')+'<input id="targetSize" type="number" inputmode="decimal" step="any" placeholder="Your measurement"></label><p id="targetError" class="fieldWarn" role="alert"></p><button class="btn primary full" id="frameDone">'+(then?'Save and open camera':'Save size')+'</button>'+(then?'<button class="btn full" id="kitRuler">No printed squares: photo and ruler</button>':'')+'</div>';
+ const check='<div class="sizeCheck"><h3>Measure your '+(large?'frame':'squares')+' once a day</h3><p>'+(large?'Measure from the centre of one corner square to the next. It should be 340 mm.':'Measure across the outside of a black square with a steel rule. It should be 64 mm.')+' If it was printed at the wrong size, every depth will be wrong.</p><label>'+(large?'Corner spacing (mm)':'Black square width (mm)')+'<input id="targetSize" type="number" inputmode="decimal" step="any" placeholder="Your measurement"></label><p id="targetError" class="fieldWarn" role="alert"></p><button class="btn primary full" id="frameDone">'+(then?'Save and open camera':'Save size')+'</button>'+'</div>';
  $('body').querySelector('.segs').insertAdjacentHTML('afterend',check);$('modal').scrollTop=0;
- if(then)on('kitRuler',()=>{closeM();rulerTest()});
  on('smallKit',()=>kit('pair',then));on('bigKit',()=>kit('frame',then));
  $('targetSize').value=targetToday(key)||'';
  on('frameDone',()=>{
@@ -131,8 +134,8 @@ function demoMenu(){
 on('try',()=>m.synthetic?example():demoMenu());
 on('light',()=>{lift=!lift;$('light').classList.toggle('lit',lift);draw();toast(lift?'Shadows lifted for display only.':'Original lighting restored.')});
 function startTest(){
- modal('Start a field test','<p>Use one patch per photo. Place one flat target on each side of the patch or use the full frame. Keep the sand clear.</p><div class="actions"><button class="btn primary full" id="startCamera">'+icon('camera')+'Capture patch</button><button class="btn full" id="startFile">Import photo</button><button class="btn full" id="getFrame">Get the targets</button></div>');
- on('startCamera',()=>{closeM();openScanner()});on('startFile',()=>{closeM();$('file').click()});on('getFrame',openFrame)
+ modal('Start a field test','<p>Take one photo of the patch, then type in four diameters measured with a ruler or tape.</p><div class="actions"><button class="btn primary full" id="startCamera">'+icon('camera')+'Photo and ruler</button><button class="btn full" id="startFile">Import photo</button></div>');
+ on('startCamera',()=>{closeM();openScanner()});on('startFile',()=>{closeM();$('file').click()})
 }
 function stationRows(){
  const key=s=>String(s||'').trim().toLowerCase();
@@ -159,10 +162,10 @@ function stationUpdate(){
  if($('continueAt'))on('continueAt',()=>nextPatch())
 }
 function nextPatch(){
- if(routeActive())return nextTest();
+ if(routeActive())return openScanner();
  const buttons=Array.from($('profile').querySelectorAll('[data-position]'));
  const next=buttons.find(b=>!b.classList.contains('logged'));
- modal('Next patch','<p>'+esc($('road').value||'Road unspecified')+' · CH '+esc($('chain').value||'—')+' m</p><label>Choose a position<select id="nextPos">'+buttons.map(b=>'<option value="'+esc(b.dataset.position)+'">'+esc(b.dataset.position)+(b.dataset.result?' · recorded':'')+'</option>').join('')+'</select></label><div class="actions"><button id="nextShot" class="btn primary">'+icon('camera')+'Capture</button><button class="btn" id="nextFile">Import</button><button class="btn" id="newCH">Change chainage</button></div>');
+ modal('Next patch','<p>'+esc($('road').value||'Road unspecified')+' · CH '+esc($('chain').value||'—')+' m</p><label>Choose a position<select id="nextPos">'+buttons.map(b=>'<option value="'+esc(b.dataset.position)+'">'+esc(b.dataset.position)+(b.dataset.result?' · recorded':'')+'</option>').join('')+'</select></label><div class="actions"><button id="nextShot" class="btn primary">'+icon('camera')+'Photo and ruler</button><button class="btn" id="nextFile">Import</button><button class="btn" id="newCH">Change chainage</button></div>');
  if(next)$('nextPos').value=next.dataset.position;
  function start(id){pendingPosition=$('nextPos').value;closeM();if(id==='camera')openScanner();else $(id).click()}
  on('nextShot',()=>start('camera'));on('nextFile',()=>start('file'));on('newCH',()=>{closeM();$('chain').focus();$('chain').select()})
