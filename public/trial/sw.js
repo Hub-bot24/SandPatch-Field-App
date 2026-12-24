@@ -3,8 +3,8 @@
 // The app may be hosted in a folder, such as /SandPatch-Pro/ on GitHub Pages, so
 // every request is matched relative to where this file is served from.
 // Change version whenever any listed file changes. tests/offline.cjs checks it.
-const assets=['index.html','style.css','field.css','premium.css','engine.js','quality.js','allowance.js','spreader.js','app.js','field.js','equipment.js','feedback.js','storage.js','excel.js','export.js','list.js','route.js','burst.js','capture.js','scan-worker.js','spreader.svg','patch.svg','field.jpg','SandPatch-Frame.svg','SandPatch-Pair.svg','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png'];
-const version='sandpatch-trial-f6a335dc3e72';
+const assets=['index.html','style.css','field.css','premium.css','engine.js','quality.js','allowance.js','spreader.js','app.js','field.js','equipment.js','feedback.js','storage.js','excel.js','export.js','list.js','route.js','odd.js','finish.js','burst.js','capture.js','scan-worker.js','spreader.svg','patch.svg','field.jpg','SandPatch-Frame.svg','SandPatch-Pair.svg','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png'];
+const version='sandpatch-trial-ff2ea8002080';
 const base=new URL(self.registration.scope).pathname;
 function assetKey(address){
  const u=new URL(address);

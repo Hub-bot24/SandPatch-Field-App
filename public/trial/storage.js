@@ -116,23 +116,30 @@ async function packBackup(list,profiles,plans=[]){
 }
 async function unpackBackup(file){
  const head=new DataView(await file.slice(0,12).arrayBuffer()),length=head.getUint32(4);
+ if(head.getUint32(0)===0x504b0304)return unpackDay(file);
  if(head.getUint32(0)!==0x53504234||length>file.size-12)throw Error();
  let pos=12+length;
  const meta=new Uint8Array(await file.slice(12,pos).arrayBuffer());
  if(crc32(meta)!==head.getUint32(8))throw Error();
- const {items,profiles,plans=[]}=JSON.parse(new TextDecoder().decode(meta));
+ const saved=JSON.parse(new TextDecoder().decode(meta));
+ const result=await backupRows(saved,({size,type})=>{const blob=file.slice(pos,pos+size,type);pos+=size;return blob});
+ if(pos!==file.size)throw Error();
+ return result
+}
+// Check every test and photo before any of them is brought in.
+async function backupRows({items,profiles,plans=[]},photo){
  const rows=[];
  for(const t of [...profiles.list,...(profiles.history||[])])if(checkTool(t,[])||typeof t.id!=='string'||!Number.isInteger(t.rev))throw Error();
- for(const {row,type,size,crc} of items){
+ for(const {row,type,size,crc,path} of items){
  if(!/^SP-[A-Z0-9-]+$/i.test(row.id)||!Number.isSafeInteger(size)||size<=0||!row.fields||!row.m||row.m.sample||!Number.isFinite(row.m.vol)||!Number.isInteger(row.m.lanes)||row.m.lanes<1||row.m.lanes>6)throw Error();
  if(!/^image\/(png|jpeg|jpg|webp|avif|gif|heic|heif|bmp)$/i.test(type||'image/jpeg'))throw Error();
- const blob=file.slice(pos,pos+size,type||'image/jpeg');pos+=size;
- if(blob.size!==size||crc32(new Uint8Array(await blob.arrayBuffer()))!==crc)throw Error();
+ const blob=photo({size,path,type:type||'image/jpeg'});
+ if(blob?.size!==size||crc32(new Uint8Array(await blob.arrayBuffer()))!==crc)throw Error();
  if(row.m.burst?.rows?.some(r=>typeof r.preview!=='string'||!/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(r.preview)))throw Error();
  if(!Array.isArray(row.m.axes)||row.m.axes.length!==4||!Array.isArray(row.m.manual)||row.m.manual.length!==4||Object.values(row.fields).some(v=>typeof v!=='string'))throw Error();
  dataRow(row);rows.push({...row,blob})
  }
- if(pos!==file.size||new Set(rows.map(r=>r.id)).size!==rows.length)throw Error();
+ if(new Set(rows.map(r=>r.id)).size!==rows.length)throw Error();
  return {rows,profiles,plans}
 }
 async function backup(){
@@ -174,7 +181,7 @@ async function restore(file){
  drawTools();stationUpdate();if(!$('log').hidden)renderLog();toast('Restored '+fresh.length+' tests. Existing tests preserved.')
  }catch{toast('Restore incomplete. Check the register and available storage.')}
  })
- }catch{modal('Backup could not be verified','<p>No records imported. Select an intact SandPatch backup from this app.</p>')}
+ }catch{modal('Backup could not be verified','<p>No records imported. Select an intact SandPatch backup or Finish day ZIP from this app.</p>')}
 }
 // Sharing on iPhone needs its own tap, after the file has been made.
 const backupKey='sandpatch.backup.at';
@@ -203,16 +210,16 @@ function installHelp(){
 }
 function fieldStatus(){
  const box=$('fieldStatus');if(!box||typeof records==='undefined')return;
- const n=unbackedCount(),items=[];
+ const items=[];
  if(keptDraft)items.push(['draft','1 unsaved test','warn']);
  if(isApple()&&!isPhoneApp())items.push(['install','Add to Home Screen first','warn']);
  items.push(['offline',offlineReady?'Works with no signal':'Not ready for no signal',offlineReady?'good':'warn']);
- if(n)items.push(['backup',n+' test'+(n===1?'':'s')+' not backed up',n>=20?'warn':'']);
+ dayPaint();
  box.innerHTML=items.map(([k,text,kind])=>'<button data-state="'+k+'" class="'+kind+'">'+esc(text)+'</button>').join('');
  box.querySelectorAll('button').forEach(b=>b.onclick=({install:installHelp,draft:draftOffer})[b.dataset.state]||storageMenu)
 }
 function storageMenu(){
- modal('Device & backups','<h3>Offline access</h3><p id="offlineStatus"></p><button id="prepareOffline" class="btn full">'+(offlineReady?'Recheck offline files':'Prepare for offline use')+'</button><h3>Protect your records</h3><p>Tests, photos, road runs and profiles stay in this browser. Clearing site data or losing this device can remove them. Back up after each shift and keep a copy elsewhere.</p><div class="actions"><button class="btn dark" id="backupNow">Save backup</button><button class="btn" id="restoreNow">Restore backup</button></div><p id="backupMsg" role="status">Backups include location and photos. Only restore your own files.</p><p class="toolNote">Excel includes every saved test. Download a fresh copy after changes. Use Export job for Excel and photos together. Keep a separate backup to restore the app.</p>');
+ modal('Device & backups','<h3>Offline access</h3><p id="offlineStatus"></p><button id="prepareOffline" class="btn full">'+(offlineReady?'Recheck offline files':'Prepare for offline use')+'</button><h3>Protect your records</h3><p>Tests, photos, road runs and profiles stay in this browser. Clearing site data or losing this device can remove them. Finish day on the start screen saves your form, the photos and a backup in one file.</p><div class="actions"><button class="btn dark" id="backupNow">Save backup</button><button class="btn" id="restoreNow">Restore backup</button></div><p id="backupMsg" role="status">Restore takes a backup or a Finish day ZIP, straight from where you saved it. Only restore your own files.</p><p class="toolNote">Excel includes every saved test. Download a fresh copy after changes. Use Export job for Excel and photos together. Keep a separate backup to restore the app.</p>');
  on('prepareOffline',prepareOffline);on('backupNow',backup);on('restoreNow',()=>$('restoreFile').click());checkOffline()
 }
 $('restoreFile').onchange=()=>{const f=$('restoreFile').files[0];$('restoreFile').value='';restore(f)};
@@ -227,4 +234,4 @@ const draftHeld=draftHold();draftHeld.catch(()=>{});
 window.addEventListener('pagehide',draftSave);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)draftSave()});
 
-storeData('getAll').then(rows=>{records=rows.sort((a,b)=>b.time-a.time);stationUpdate();syncExcel();return draftRecover()}).catch(storageFailure);
+storeData('getAll').then(rows=>{records=rows.sort((a,b)=>b.time-a.time);stationUpdate();syncExcel();return draftRecover().then(dayRemind)}).catch(storageFailure);

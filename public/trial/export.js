@@ -47,19 +47,19 @@ async function jobZip(rows,report=()=>{}){
  // The small first entry identifies the exact subset even after a later capture.
  entries.unshift(['Index.json',new Blob([JSON.stringify({version:1,ids:rows.map(r=>r.id)})])],['SandPatch.xlsx',bookFor(results)]);
  entries.push(['Records.json',new Blob([JSON.stringify(meta)])]);
+ return storeZip(entries,report)
+}
+// Files go in as they are, uncompressed. Only a small piece is read at a time.
+// A checksum already worked out can be passed in, so a photo is read once.
+async function storeZip(entries,report=()=>{}){
  const local=[],central=[],u16=n=>[n&255,n>>>8&255],u32=n=>[...u16(n),...u16(n>>>16)];
  let size=0,dir=0,done=0;
- for(const [path,body] of entries){
+ for(const [path,body,known] of entries){
   report(done,entries.length);
   if(body.size+size>0xe0000000)throw Error('This file is too large. Keep the original.');
-  let crc=-1;
-  for(let offset=0;offset<body.size;offset+=jobBuffer){
-   const a=new Uint8Array(await body.slice(offset,offset+jobBuffer).arrayBuffer());
-   if(a.length!==Math.min(jobBuffer,body.size-offset))throw Error('Incomplete read. Try again.');
-   for(let i=0;i<a.length;i++)crc=(crc>>>8)^crcTable[(crc^a[i])&255]
-  }
+  const crc=known??await blobCrc(body);
   const name=utf.encode(path);
-  const info=[20,0,0,8,0,0,0,0,33,0,...u32(crc^-1),...u32(body.size),...u32(body.size),...u16(name.length),0,0];
+  const info=[20,0,0,8,0,0,0,0,33,0,...u32(crc),...u32(body.size),...u32(body.size),...u16(name.length),0,0];
   const h=Uint8Array.from([80,75,3,4,...info,...name]);
   const c=Uint8Array.from([80,75,1,2,20,0,...info,0,0,0,0,0,0,0,0,0,0,...u32(size),...name]);
   local.push(h,body);central.push(c);size+=h.length+body.size;dir+=c.length;done++
@@ -68,6 +68,15 @@ async function jobZip(rows,report=()=>{}){
  const out=new Blob([...local,...central,end],{type:'application/zip'});
  if(out.size!==size+dir+end.length)throw Error('ZIP size check failed. Try again.');
  report(done,done);return out
+}
+async function blobCrc(body){
+ let crc=-1;
+ for(let offset=0;offset<body.size;offset+=jobBuffer){
+  const a=new Uint8Array(await body.slice(offset,offset+jobBuffer).arrayBuffer());
+  if(a.length!==Math.min(jobBuffer,body.size-offset))throw Error('Incomplete read. Try again.');
+  for(let i=0;i<a.length;i++)crc=(crc>>>8)^crcTable[(crc^a[i])&255]
+ }
+ return (crc^-1)>>>0
 }
 // Read only the ID list. Never unpack a supplied ZIP or trust its contents to decide what matches.
 async function jobSubset(file,rows){
