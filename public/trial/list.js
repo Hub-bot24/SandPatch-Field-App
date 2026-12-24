@@ -240,6 +240,13 @@ async function formStore(value){
  return new Promise((ok,bad)=>{const tab=tx.objectStore('drafts'),r=value?tab.put(value,listStore):tab.get(listStore);tx.oncomplete=()=>ok(r.result);tx.onabort=tx.onerror=()=>bad(tx.error)})
 }
 function listSettings(){try{return JSON.parse(pref(listPref))||{}}catch{return {}}}
+// What the form's heading needs for one road: what was used for it last time,
+// else what was used last on any road.
+function listHead(r){
+ const all=listSettings(),mine=all.jobs?.[jobKey(r[0])]||{},last=all.last||{},marks=[...new Set(r.map(x=>x.m.tool?.mark).filter(Boolean))].join(', ');
+ return {...guideOf(r[0].fields),job:mine.job||'',customer:mine.customer??last.customer??'',method:mine.method||last.method||'Q705',mould:mine.mould??(marks||last.mould||''),ruler:mine.ruler??last.ruler??''}
+}
+const listSkips=r=>{const key=JSON.parse(jobKey(r[0]));return routeSkips().filter(s=>['project','road','lot'].every((k,i)=>String(s[k]??'').trim()===key[i]))};
 async function patchList(){
  modal('My patch list','<p id="listWait" role="status">Reading saved tests…</p>');
  const wait=$('listWait');let saved,groups;
@@ -261,9 +268,9 @@ async function patchList(){
  groups.forEach((g,i)=>$('listJob').add(new Option(jobLabel(g[0])+' ('+g.length+')',String(i))));
  const rows=()=>groups[+$('listJob').value];
  function show(){
-  const r=rows(),mine=all.jobs?.[jobKey(r[0])]||{},last=all.last||{},marks=[...new Set(r.map(x=>x.m.tool?.mark).filter(Boolean))].join(', ');
-  guideFill('list',r[0].fields);$('listContract').value=mine.job||'';$('listCustomer').value=mine.customer??last.customer??'';
-  $('listMethod').value=mine.method||last.method||'Q705';$('listMould').value=mine.mould??(marks||last.mould||'');$('listRuler').value=mine.ruler??last.ruler??'';note()
+  const r=rows(),h=listHead(r);
+  guideFill('list',r[0].fields);$('listContract').value=h.job;$('listCustomer').value=h.customer;
+  $('listMethod').value=h.method;$('listMould').value=h.mould;$('listRuler').value=h.ruler;note()
  }
  function note(){
   const r=rows(),n=r.filter(x=>!x.fields.stone).length,v=r.filter(x=>x.m.vol!==50).length;
@@ -277,8 +284,7 @@ async function patchList(){
   guideKeep(r[0].fields,guideRead('list'));
   persist(listPref,JSON.stringify({last:{customer:head.customer,method:head.method,mould:head.mould,ruler:head.ruler},jobs:{...all.jobs,[jobKey(r[0])]:head}}));
   try{
-   const key=JSON.parse(jobKey(r[0])),skips=routeSkips().filter(s=>['project','road','lot'].every((k,i)=>String(s[k]??'').trim()===key[i]));
-   const form=await readForm(saved.file),out=fillForm(form,r,head,skips);
+   const form=await readForm(saved.file),out=fillForm(form,r,head,listSkips(r));
    const got=r.map(x=>rowAllowance(x,head)),count=(n,one,many)=>n?' '+n+' '+(n===1?one:many)+'.':'';
    offerFile(out,'-'+(jobSlug(r[0].fields.road)||'Road')+'.xlsx','List ready',r.length+' patch'+(r.length===1?'':'es')+' in your own form. Allowances from '+guideNames[head.guide]+'.'+count(got.filter(a=>a.note).length,'patch has a note instead of a number','patches have a note instead of a number')+count(got.filter(a=>a.borderline).length,'patch is borderline and shows two values','patches are borderline and show two values')+count(got.filter(a=>!a.text).length,'patch has no allowance','patches have no allowance'))
   }catch(e){button.disabled=false;button.textContent='Make Excel list';$('listError').textContent=e?.told?e.message:'Could not fill the list. Your tests are safe.'}

@@ -1,7 +1,8 @@
 'use strict';
 const outcome=$('outcome');
 function displayOutcome(kind,title,message,action,fn){
- $('outRuler').hidden=$('outTurn').hidden=$('outStep').hidden=$('outLayout').hidden=$('outMore').hidden=true;
+ $('outRuler').textContent='Add my 4 ruler readings';
+ $('outOdd').hidden=$('outRuler').hidden=$('outTurn').hidden=$('outStep').hidden=$('outLayout').hidden=$('outMore').hidden=true;
  outcome.className=kind;
  $('outTitle').textContent=title;
  $('outMessage').textContent=message;
@@ -28,12 +29,12 @@ function nextStep(){
 }
 // Below this the sand patch may not read the surface properly (Part 4K, 6.2.2).
 const smoothNote=depth=>depth<.5?'. Very smooth, so judge the texture by eye as well.':'';
-function savedFeedback(row){
- if(row.m.route&&routeSaved(row))return spreaderFeedback(row);
+function savedFeedback(row,odd=''){
+ if(row.m.route&&routeSaved(row)){spreaderFeedback(row);return oddShow(row,odd)}
  const v=values(row.m);
  const located=row.m.position&&row.fields.road&&row.fields.chain;
  displayOutcome('passed','Saved on device',format(v.depth,2)+' mm · '+(v.hand?'Manual readings':'Four diameters measured')+(workbook?' · Excel ready':'')+smoothNote(v.depth),located?'Next position':'Set road position',nextStep);
- gpsLabel(row.m);spreaderFeedback(row)
+ gpsLabel(row.m);spreaderFeedback(row);oddShow(row,odd)
 }
 // A spreader result is saved at once. Ruler readings can then be added to the
 // same test, which keeps both and uses the ruler for the depth.
@@ -91,7 +92,7 @@ async function autoResult(gpsPromise,attemptID){
  try{
   await verifiedPut(row,!!attemptID);failedShots=0;draftClear();stoneSaved(row,true);
   records=[row,...records.filter(r=>r.id!==row.id)];
-  syncExcel();recordId=row.id;dirty=false;stationUpdate();update();savedFeedback(row);
+  syncExcel();recordId=row.id;dirty=false;stationUpdate();update();savedFeedback(row,oddCheck(row));
  }catch(e){
   $('locate').disabled=false;dirty=true;draftSave();
   if(e?.told){displayOutcome('retry','Not saved',e.message,'Review photo',()=>{});$('outSecondary').hidden=true;return}
@@ -117,7 +118,7 @@ async function settleLocation(gpsPromise,row,seq,state){
  finally{
   if(seq===loadSeq&&m===state){
    $('locate').disabled=false;
-   if(outcome.open&&outcome.className==='passed')gpsLabel(state)
+   if(outcome.open&&outcome.className.startsWith('passed'))gpsLabel(state)
   }
  }
 }
@@ -135,7 +136,7 @@ async function lateGPS(seq,fix){
    syncExcel()
   }
  }catch{toast('GPS could not be added to the last test. Open it in Register and use GPS there.')}
- finally{if(here&&outcome.open&&outcome.className==='passed')gpsLabel(m)}
+ finally{if(here&&outcome.open&&outcome.className.startsWith('passed'))gpsLabel(m)}
 }
 async function addGPSIfUnchanged(row,fix){
  // The capture time identifies the photo, so editing its notes first is fine.

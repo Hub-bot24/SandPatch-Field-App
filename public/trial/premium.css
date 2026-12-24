@@ -460,5 +460,11 @@ footer{padding-bottom:max(32px,env(safe-area-inset-bottom))}
 /* Three launch buttons: the main one on its own row on a phone. */
 @media(max-width:680px){.captureCard .intro .actions{flex-wrap:wrap}.captureCard .intro #begin{flex:1 0 100%}.captureCard .intro .actions .glass{flex:1 1 40%}}
 #guideLine,#guideSave{flex-wrap:wrap}.stoneRow small,.stoneRow p{flex-basis:100%;margin:0;font-size:14px;font-weight:400;line-height:1.35;color:#4d6070}.stoneRow p{color:#8a4310}@media(max-width:350px){.stoneRow{padding:8px 12px;font-size:14px}}.guidePair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 16px}#body .guidePair button{min-height:54px;font-size:17px;justify-content:center}#body .guidePair [aria-pressed=true],#body [data-proposed][aria-pressed=true]{background:#ff8a3d;border-color:#ff8a3d}#body .guideSource{margin-top:14px;font-size:13px}
+/* Odd reading and Finish day */
+#outcome.odd{--signal:#795006}
+#outOdd{background:#ffe1a1;color:#3d2500;border-radius:12px;padding:12px 14px;margin:10px 0;font-size:17px;line-height:1.4;font-weight:600}#outOdd[hidden],#dayHome[hidden]{display:none}
+#dayHome{flex-wrap:wrap}.dayList{list-style:none;margin:0 0 14px;padding:0;font-size:16px;line-height:1.4}.dayList li{padding:9px 0 9px 28px;position:relative;border-bottom:1px solid #e3ebef}.dayList li:before{content:'✓';position:absolute;left:4px;font-weight:700;color:#0d6a45}.dayList .warn:before{content:'!';color:#a8480c}#dayFormError:empty{display:none}#dayBox progress{width:100%;height:12px;margin:10px 0 18px}
+/* The question and both buttons must fit without scrolling. */
+#outcome.odd .bigSign{display:none}#outcome.odd #outMessage{font-size:18px}#outcome.odd #outGPS{margin:8px 0}#outcome.odd #outPrimary{margin-top:6px}
 
 .trialBar{background:#ffd23f;color:#2b2100;padding:9px 16px;text-align:center;font-size:14px;line-height:1.35}

@@ -217,8 +217,10 @@ async function commitRecord(next){
  const row={id:recordId||'SP-'+Date.now().toString(36).toUpperCase(),time:Date.now(),blob,original,m:{...cp(m),checked,design:guideOf(guideHere())},fields:Object.fromEntries(fields.map(k=>[k,$(k).value]))};
  closeM();
  try{
+ const old=records.find(r=>r.id===row.id);
  await verifiedPut(row);draftClear();stoneSaved(row,!recordId);records=[row,...records.filter(r=>r.id!==row.id)];syncExcel();m.checked=checked;dirty=false;recordId=row.id;update();stationUpdate();
- if(next&&row.m.route&&values(row.m).depth)savedFeedback(row);else if(next)nextPatch();else if(values(row.m).depth)savedFeedback(row);else toast('Retake saved. No depth recorded.')
+ const odd=oddCheck(row,old);
+ if(next&&row.m.route&&values(row.m).depth)savedFeedback(row,odd);else if(next&&!odd)nextPatch();else if(values(row.m).depth)savedFeedback(row,odd);else toast('Retake saved. No depth recorded.')
  }catch(e){draftSave();toast(e?.told?e.message:'Save unconfirmed. Keep this screen open and try again.')}finally{busy=false}
 }
 function passFilter(r){
