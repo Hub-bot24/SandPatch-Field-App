@@ -26,8 +26,9 @@ function routeSeq(p){
 }
 const routeAt=(p,place)=>p.extra?.length?routeSeq(p)[place]:place;
 const routePlace=(p,i)=>p.extra?.length?routeSeq(p).indexOf(i):i;
-const routeKey='sandpatch.roadRuns.v1',routeKeyShape=/^\d+-[AB]-(?:[23]-)?[RLDSC]$/;
-const layoutValid=s=>[s.a,s.b].every(n=>Number.isInteger(n)&&n>0&&n<=3)&&typeof s.sa==='boolean'&&typeof s.sb==='boolean';
+const routeKey='sandpatch.roadRuns.v1',routeKeyShape=/^\d+-[ABM]-(?:[23]-)?[RLDSC]$/;
+const layoutValid=s=>[s.a,s.b].every(n=>Number.isInteger(n)&&n>0&&n<=3)&&typeof s.sa==='boolean'&&typeof s.sb==='boolean'&&['undefined','boolean'].includes(typeof s.mid);
+const layoutSame=(x,y)=>!!x&&!!y&&['a','b','sa','sb'].every(k=>x[k]===y[k])&&!x.mid===!y.mid;
 function checkPlan(p){
  if(!p.road.trim())throw Error('Enter the road name.');
  if(!routeNames.includes(p.heading)||!['R','L'].includes(p.edge))throw Error('Select the first heading and path.');
@@ -64,14 +65,17 @@ function routeOrder(p,i){
    for(const path of [edge,...(p.diff?['D']:[]),inner])arr.push([side,path,lane]);
   if(!first)arr.reverse();
   else if(p.centre)arr.push([side,'C',0]);
-  slots.push(...arr)
+  slots.push(...arr);
+  // A centre lane belongs to neither direction. It is walked on the way across,
+  // with left and right named facing the first heading.
+  if(first&&layout.mid)for(const path of [edge,...(p.diff?['D']:[]),inner])slots.push(['M',path,1])
  }
  if(p.alternate&&i%2)slots.reverse();
  return slots.map(([side,path,lane],j)=>{
-  const direction=side==='A'?p.heading:routeOpposite(p.heading);
-  const label=lane&&(side==='A'?layout.a:layout.b)>1?'Lane '+lane+' · ':'';
+  const direction=side==='B'?routeOpposite(p.heading):p.heading;
+  const label=lane&&side!=='M'&&(side==='A'?layout.a:layout.b)>1?'Lane '+lane+' · ':'';
   return {id:p.id,key:i+'-'+side+'-'+(lane>1?lane+'-':'')+path,station:i,chain:p.quick?'':routeMetres(routeCh(p,i)),direction,path,side,lane,
-   position:direction+' · '+label+routePaths[path],number:j+1,total:slots.length,
+   position:(side==='M'?'Centre lane':direction)+' · '+label+routePaths[path],number:j+1,total:slots.length,
    road:p.road,lot:p.lot,project:p.project}
  })
 }
@@ -138,9 +142,9 @@ function routeMap(group,cursor){
   const s=row[0],sh=s.path==='S',cl=s.path==='C',same=!!i&&rows[i-1][0].side===s.side;
   const many=group.some(x=>x.side===s.side&&x.lane>1);
   const edge=sh||i&&rows[i-1][0].path==='S';
-  return '<div class="drawLane '+(sh?'shoulderLane ':'')+(cl?'centreSpot centreLine':i?(same?(edge?'solidEdge':'dashedEdge'):rows[i-1][0].path==='C'?'afterCentre':'centreLine'):'')+'" style="flex:'+row.length+'"><strong>'+(sh?'SH':cl?'CL':s.direction+(many?' · L'+s.lane:''))+'</strong><div>'+row.map(p=>{
+  return '<div class="drawLane '+(sh?'shoulderLane ':'')+(cl?'centreSpot centreLine':i?(same?(edge?'solidEdge':'dashedEdge'):rows[i-1][0].path==='C'?'afterCentre':'centreLine'):'')+'" style="flex:'+row.length+'"><strong>'+(sh?'SH':cl?'CL':s.side==='M'?'Centre lane':s.direction+(many?' · L'+s.lane:''))+'</strong><div>'+row.map(p=>{
    const saved=done?.has(p.key),here=slot?.key===p.key,out=!saved&&!here&&cursor?.skipped?.[p.key];
-   return '<span data-key="'+p.key+'" aria-label="'+esc(p.number+' '+p.position+(saved?' complete':here?' next':out?' skipped':''))+'" class="'+(saved?'runDone':here?'runHere':out?'runSkip':'')+'"><b>'+(saved?'✓':out?'–':p.number)+'</b>'+(p.path==='S'?'SH':p.path==='C'?'Centre':p.path==='D'?'Diff':p.path==='R'?'Right':'Left')+'</span>'
+   return '<span data-key="'+p.key+'" aria-label="'+esc(p.number+' '+p.position+(saved?' complete':here?' next':out?' skipped':''))+'" class="'+(saved?'runDone':here?'runHere':out?'runSkip':'')+'"><b>'+(saved?'✓':out?'–':p.number)+'</b>'+(p.path==='S'?'SH':p.path==='C'?'Line':p.path==='D'?'Diff':p.path==='R'?'Right':'Left')+'</span>'
   }).join('')+'</div></div>'
  }).join('')+'</div></div>'
 }
@@ -155,15 +159,20 @@ function stepNote(group,slot){
  const i=group.findIndex(s=>s.key===slot.key);
  if(slot.path==='S')return i===0?'Start on the shoulder':slot.direction+' shoulder';
  if(slot.path==='C')return 'On the centre line';
- if(i&&group[i-1].side!==slot.side)return 'Just across the centre line';
+ if(slot.side==='M')return group[i-1].side!=='M'?'Into the centre lane':slot.path==='D'?'Between the wheel paths of the centre lane':'Far side of the centre lane';
+ if(i&&group[i-1].side!==slot.side)return group[i-1].side==='M'?'Just past the centre lane':'Just across the centre line';
  if(i&&group[i-1].lane!==slot.lane&&group[i-1].lane)return 'Next lane · nearest wheel path';
- if(group[i+1]&&(group[i+1].side!==slot.side||group[i+1].path==='C'))return 'Beside the centre line';
+ if(group[i+1]&&(group[i+1].side!==slot.side||group[i+1].path==='C'))return group[i+1].side==='M'?'Beside the centre lane':'Beside the centre line';
  return slot.path==='D'?'Between the wheel paths':i===0?'Start at the road edge':i===group.length-1?'Last path at this stop':'Continue across the road'
 }
-// The two photos either side of the centre line, for the setup hints.
+// Where the photos meet the middle of the road, for the setup hints.
 function besideCentre(group){
  const cross=group.findIndex(s=>s.side==='B');
  return [cross-(group[cross-1].path==='C'?1:0),cross+1]
+}
+function centreHint(group){
+ const mid=group.filter(s=>s.side==='M'),[near,far]=mid.length?[mid[0].number,mid.at(-1).number]:besideCentre(group);
+ return 'Photos '+near+(mid.length?' to '+far+' are in the centre lane.':' and '+far+' sit either side of the centre line.')
 }
 function canFinish(p,c){
  return !!(p&&!p.closed&&!p.shoulders.length&&c?.slot&&(c.done.size||Object.keys(c.skipped).length))
@@ -374,8 +383,8 @@ function withExtra(p,ch){
  if(ch<=low||ch>=high)throw Error('Enter a chainage between '+routeMetres(low)+' and '+routeMetres(high)+' m.');
  const stops=[...Array(routeStations(p)).keys(),...(p.extra||[]).map((_,j)=>extraBase+j)];
  if(stops.some(i=>routeCh(p,i)===ch))throw Error('This run already stops at CH '+routeMetres(ch)+' m.');
- const {a,b,sa,sb}=roadLayout(p,Math.floor(Math.abs(ch-p.start)/p.step));
- const at=(next.extra??=[]).push({ch,a,b,sa,sb})-1;
+ const {a,b,sa,sb,mid=false}=roadLayout(p,Math.floor(Math.abs(ch-p.start)/p.step));
+ const at=(next.extra??=[]).push({ch,a,b,sa,sb,mid})-1;
  next.pick=routeOrder(next,extraBase+at)[0].key;
  return checkPlan(next)
 }
@@ -447,7 +456,7 @@ function routeMenu(){
  routeStore.plans.forEach((r,i)=>{if(r.id!==p?.id)on('runOld'+i,()=>{try{routeUse(r)}catch(e){routeError(e)}})})
 }
 function roadFields(layout){
- return '<div class="roadFields">'+['a','b'].map(k=>'<div><b id="side'+k+'"></b><select id="lanes'+k+'">'+[1,2,3].map(n=>'<option value="'+n+'"'+(layout[k]===n?' selected':'')+'>'+n+' lane'+(n===1?'':'s')+'</option>').join('')+'</select><label><input type="checkbox" id="sh'+k+'" '+(layout['s'+k]?'checked':'')+'> Shoulder</label></div>').join('')+'</div>'
+ return '<div class="roadFields">'+['a','b'].map(k=>'<div><b id="side'+k+'"></b><select id="lanes'+k+'">'+[1,2,3].map(n=>'<option value="'+n+'"'+(layout[k]===n?' selected':'')+'>'+n+' lane'+(n===1?'':'s')+'</option>').join('')+'</select><label><input type="checkbox" id="sh'+k+'" '+(layout['s'+k]?'checked':'')+'> Shoulder</label></div>').join('')+'<label class="midLane"><input type="checkbox" id="midLane" '+(layout.mid?'checked':'')+'> Centre lane, such as a turning lane</label></div>'
 }
 function roadValues(heading){
  for(const k of ['a','b']){
@@ -456,7 +465,7 @@ function roadValues(heading){
   $('lanes'+k).setAttribute('aria-label',d+' lanes');
   $('sh'+k).setAttribute('aria-label',d+' shoulder')
  }
- return {a:+$('lanesa').value,b:+$('lanesb').value,sa:$('sha').checked,sb:$('shb').checked}
+ return {a:+$('lanesa').value,b:+$('lanesb').value,sa:$('sha').checked,sb:$('shb').checked,mid:$('midLane').checked}
 }
 function runFieldError(id,message){
  const el=$(id);el.setAttribute('aria-invalid','true');
@@ -500,7 +509,7 @@ function routeForm(){
  '<h3 class="layoutTitle">Lanes &amp; shoulders</h3>'+
  roadFields({a:1,b:1})+
  '<label class="incDiff"><input type="checkbox" id="runDiff" checked> Include Diff between wheel paths</label>'+
- '<label class="incDiff"><input type="checkbox" id="runCentre"> Include the centre line</label>'+
+ '<label class="incDiff"><input type="checkbox" id="runCentre"> Include one patch on the centre line</label>'+
  '<h3 class="layoutTitle" id="headingTitle">Which way does your lane run?</h3><div id="runHeading" class="headingPick" role="group" aria-labelledby="headingTitle" tabindex="-1">'+routeNames.map(d=>'<button type="button" data-heading="'+d+'" aria-label="'+headingWords[d]+'" aria-pressed="false">'+d+'</button>').join('')+'</div>'+
  '<div id="runPreview"></div><p id="runHint"></p><label class="incDiff"><input type="checkbox" id="planned"> Use chainage and spacing</label><div id="plannedFields" hidden>'+
  '<div class="runGrid"><label>Start CH (m)<input type="number" step="any" id="runStart"></label><label>End CH (m)<input type="number" step="any" id="runEnd"></label></div>'+
@@ -532,8 +541,8 @@ function routeForm(){
   const group=routeOrder(p,0).map(s=>{
    const name=s.side==='A'?'Your side':'Other side';
    return a?s:{...s,direction:name,position:s.position.replace(s.direction,name)}
-  }),[near,far]=besideCentre(group);
-  $('runHint').textContent='Start on the '+(a?a+' ':'')+(group[0].path==='S'?'shoulder':'left wheel path')+', the outermost spot. Photos '+near+' and '+far+' sit either side of the centre line.'+(b?' Finish '+b+'.':'');
+  });
+  $('runHint').textContent='Start on the '+(a?a+' ':'')+(group[0].path==='S'?'shoulder':'left wheel path')+', the outermost spot. '+centreHint(group)+(b?' Finish '+b+'.':'');
   $('plannedFields').hidden=p.quick;
   $('runPreview').innerHTML=routeMap(group,{slot:group[0]});
   $('setOut').textContent=setOutText(p,group.length);
@@ -553,7 +562,7 @@ function routeForm(){
     if(p.step<=0)runFieldError('runGap','Spacing must be greater than zero.')
    }
    checkPlan(p);
-   const same=routeStore.plans.find(r=>!r.closed&&['road','project','lot','start','end','step','heading','edge','diff','alternate','quick'].every(k=>p[k]===r[k])&&p.centre===!!r.centre&&JSON.stringify(p.sections[0])===JSON.stringify(r.sections?.[0]));
+   const same=routeStore.plans.find(r=>!r.closed&&['road','project','lot','start','end','step','heading','edge','diff','alternate','quick'].every(k=>p[k]===r[k])&&p.centre===!!r.centre&&layoutSame(p.sections[0],r.sections?.[0]));
    if(same&&routeCursor(same,records).slot){
     const guide=guideRead('run');
     confirmM('This run already exists',runSummary(same)+'. Resume at the next unfinished photo, or cancel and use a different lot.','Resume',()=>{guideKeep(same,guide);try{routeUse(same)}catch(e){toast(e.message)}});return
@@ -593,8 +602,7 @@ function routeShoulders(){
   const rule={...roadValues(p.heading),first:at,last:at};
   const demo={...p,sections:[rule]};
   const group=routeOrder(demo,at);
-  const [near,far]=besideCentre(group);
-  $('crossHint').textContent=group.length+' photos · '+near+' and '+far+' beside the centre line.';
+  $('crossHint').textContent=group.length+' photos. '+centreHint(group);
   $('areaPreview').innerHTML=routeMap(group,extra?{slot:group[0]}:{done:routeProgress.done,slot:group.find(x=>!routeProgress.done.has(x.key))});centreFocus('areaPreview')
  }
  $('adjustLayout').oninput=preview;preview();

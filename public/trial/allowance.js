@@ -113,12 +113,14 @@ function laneFlags(rows,guideFor=r=>guideOf(r.fields)){
    const a=rowAllowance(r,guideFor(r)),v=a.values||(a.value==null?null:[a.value]);
    return {r,s:r.m.route,v:v&&v.map(x=>Math.round(x*10))}
   });
-  for(const side of ['A','B']){
+  const middle=tested.some(t=>t.s.side==='M');
+  for(const side of ['A','M','B']){
    const plan=routeStore.plans.find(p=>p.id===tested[0].s.id),layout=plan&&roadLayout(plan,tested[0].s.station);
-   const inner=layout?layout[side==='A'?'a':'b']:Math.max(...tested.filter(t=>t.s.side===side).map(t=>t.s.lane));
+   const inner=side==='M'?+middle:layout?layout[side==='A'?'a':'b']:Math.max(...tested.filter(t=>t.s.side===side).map(t=>t.s.lane));
    for(let lane=1;lane<=inner;lane++){
     // The shoulder is beside the outer lane and the centre line beside the inner one.
-    const here=tested.filter(({s})=>s.path==='C'?lane===inner:s.side===side&&(s.path==='S'?lane===1:s.lane===lane));
+    // With a centre lane, the line tested is the one before it.
+    const here=tested.filter(({s})=>s.path==='C'?lane===inner&&!(middle&&side==='B'):s.side===side&&(s.path==='S'?lane===1:s.lane===lane));
     const paths=here.filter(t=>t.v&&'LR'.includes(t.s.path)),others=here.filter(t=>t.v&&!'LR'.includes(t.s.path));
     let least=0,most=0;const ids=new Set();
     for(const w of paths)for(const o of others){
@@ -128,7 +130,7 @@ function laneFlags(rows,guideFor=r=>guideOf(r.fields)){
     }
     if(!ids.size)continue;
     const s=paths[0].s,sure=least>=laneLimit;
-    flags.push({ids,sure,stop:s,place:s.direction+(inner>1?' lane '+lane:''),
+    flags.push({ids,sure,stop:s,place:(side==='M'?'Centre lane':s.direction)+(inner>1?' lane '+lane:''),
      text:'Texture allowance '+(sure?'differs':'may differ')+' by '+((sure?least:most)/10).toFixed(1)+' L/m² across this lane. Consider a variable spray rate.'})
    }
   }

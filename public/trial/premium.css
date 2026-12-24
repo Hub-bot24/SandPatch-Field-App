@@ -392,6 +392,7 @@ footer{padding-bottom:max(32px,env(safe-area-inset-bottom))}
 #body .runBox label,.layoutTitle{color:#244357;font-size:14px;font-weight:630;line-height:1.35}
 #body .runBox .layoutTitle{margin:9px 0 7px}
 .roadFields{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.roadFields .midLane{grid-column:1/-1;background:#eef4f7;padding:0 9px;border-radius:11px}
 .roadTrack{overflow-x:auto;overscroll-behavior-x:contain;border-radius:12px;background:#132c3e;scrollbar-width:thin}
 .roadDrawing{display:flex;align-items:stretch;color:#f3f9fc;text-align:center}
 .drawLane{min-width:0;position:relative;padding:8px 2px 9px;background:linear-gradient(90deg,#11293a,#1b374a 45%,#1b374a 55%,#11293a)}

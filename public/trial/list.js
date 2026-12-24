@@ -77,6 +77,12 @@ async function readForm(file){
   }
   const method=read('AB10');
   for(const ref of ['H5','H6','H7','H8','H9','H10','H12','V12','AB5','AB6','AB7','AB8','AB9','A16','A23','A24','A28','A29'])xml=listSet(xml,ref);
+  // The chainage box is two narrow columns under one heading. Joined, a chainage
+  // such as 12500.00 shows in full. In one column Excel shows ### instead.
+  if(xml.includes('ref="N15:O15"'))xml=xml.replace(/<mergeCells[^>]*>/,()=>{
+   const add=listRows.filter(r=>!read('O'+r)&&!new RegExp('ref="(N|O)'+r+':').test(xml)).map(r=>'<mergeCell ref="N'+r+':O'+r+'"/>').join('');
+   return '<mergeCells>'+add
+  });
   const known=Object.entries(listKnown).every(([c,f])=>!first[c]||first[c].replace(/\s/g,'')===f.replace(/\s/g,''));
   form={parts,path,name,xml,tag,filled:c=>c in formulas,method,first,known}
  }
@@ -88,7 +94,7 @@ async function readForm(file){
 const listStone=v=>stoneSize(v)?+v:/asphalt/i.test(v)?'AC':v==='MicroSurfacing'?'Slurry':v||'';
 function listSpot(r){
  const s=r.m.route,f=r.fields,offset=String(f.offset??'').trim();
- const names={'Left WP':'LWP','Right WP':'RWP',Shoulder:'SH','Centre line':'CL'},bits=String(r.m.position||'').split(' · '),path=bits.at(-1),lane=s?(s.lane>1||/Lane/.test(s.position)?'L'+s.lane:''):bits[0].match(/^Lane (\d+)$/)?'L'+bits[0].slice(5):'';
+ const names={'Left WP':'LWP','Right WP':'RWP',Shoulder:'SH','Centre line':'CL'},bits=String(r.m.position||'').split(' · '),path=bits.at(-1),lane=bits[0]==='Centre lane'?'Centre':s?(s.lane>1||/Lane/.test(s.position)?'L'+s.lane:''):bits[0].match(/^Lane (\d+)$/)?'L'+bits[0].slice(5):'';
  const side=/shoulder$/.test(path)?path.replace(' shoulder','')+' SH':names[path]||path;
  const spot=[lane,side].filter(Boolean).join(' ');
  // Only a volume may put a bare 100 in this column: the form reads it as 100 mL.

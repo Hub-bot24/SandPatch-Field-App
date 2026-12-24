@@ -14,7 +14,7 @@ let roadMemory=null,openTime=null,img,blob,m,original,historyStack=[],active=0,s
 const now=()=>{let d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)};
 const format=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—', cp=o=>JSON.parse(JSON.stringify(o)), show=p=>[(p[0]-view.x)*view.k+cw/2,(p[1]-view.y)*view.k+ch/2],source=p=>[clamp((p[0]-cw/2)/view.k+view.x,0,img.width),clamp((p[1]-ch/2)/view.k+view.y,0,img.height)];
 const persist=(k,v)=>{try{localStorage.setItem('trial:'+k,v)}catch{}},pref=k=>{try{return localStorage.getItem('trial:'+k)||''}catch{return ''}};
-function newState(name,sample){return {name,sample,vol:50,mm:100,manual:[null,null,null,null],tag:null,scale:null,ready:false,gps:null,position:'',lanes:2,left:false,right:false,mixed:false,weak:[],axes:[],checked:false,mode:'auto',auto:false}}
+function newState(name,sample){return {name,sample,vol:50,mm:100,manual:[null,null,null,null],tag:null,scale:null,ready:false,gps:null,position:'',lanes:2,centreLane:false,left:false,right:false,mixed:false,weak:[],axes:[],checked:false,mode:'auto',auto:false}}
 function snapshot(){historyStack.push(cp(m));if(historyStack.length>30)historyStack.shift();dirty=true;m.checked=false}
 function setInputs(){$('volume').value=m.vol||'';$('known').value=m.mm;roadView();update()}
 function defaultView(fit=false){
@@ -189,7 +189,7 @@ function acceptFile(photo,sourceType,saved,series=null){
  m.synthetic=sourceType==='simulation';
  if(m.synthetic){m.sample=true;m.name='Lighting test';m.spacingChecked=true}
  if(last&&!m.sample){
-  m.lanes=last.lanes;m.right=last.right;m.left=last.left;m.vol=last.vol||50;
+  m.lanes=last.lanes;m.centreLane=last.centreLane;m.right=last.right;m.left=last.left;m.vol=last.vol||50;
   m.position=pendingPosition||(last.sample||again?last.position:'');
  }
  if(!m.sample){m.tool=series?.tool||currentTool();m.vol=m.tool.vol}
@@ -323,12 +323,12 @@ function roadView(){
  if(m.route)return routeReview();
  let s='',lane=(name,positions,side=false)=>{s+='<div class="lane '+(side?'side':'')+'"><small>'+name+'</small><div>'+positions.map(p=>{let val=side?name+' shoulder':name+' · '+p;return '<button data-position="'+val+'" class="'+(m.position===val?'sel':'')+'">'+p+'</button>'}).join('')+'</div></div>'};
  if(m.left)lane('Left',['SH'],true);
- for(let j=0;j<m.lanes;j++)lane('Lane '+(j+1),j<m.lanes/2?['OWP','Diff','IWP']:['IWP','Diff','OWP']);
+ for(let j=0;j<m.lanes;j++)if(m.centreLane&&j===(m.lanes-1)/2)lane('Centre lane',['Left WP','Diff','Right WP']);else lane('Lane '+(j+1),j<m.lanes/2?['OWP','Diff','IWP']:['IWP','Diff','OWP']);
  if(m.right)lane('Right',['SH'],true);
  $('profile').innerHTML=s;$('profile').querySelectorAll('button').forEach(b=>b.onclick=()=>{m.position=m.position===b.dataset.position?'':b.dataset.position;dirty=true;m.checked=false;roadView();update()});
  stationUpdate();$('roadstatus').textContent=m.position||'Select the test position facing increasing chainage.'
 }
-on('layout',()=>{modal('Road layout','<p>Lanes are numbered left to right facing increasing chainage. Check inner and outer wheel path labels against traffic direction.</p><label>Lane count<select id="lanes">'+[1,2,3,4,5,6].map(n=>'<option>'+n+'</option>').join('')+'</select></label><p><label><input id="left" type="checkbox"> Left shoulder</label><label><input id="right" type="checkbox"> Right shoulder</label></p><button id="setRoad" class="btn dark">Apply layout</button>');$('lanes').value=m.lanes;$('left').checked=m.left;$('right').checked=m.right;on('setRoad',()=>{m.lanes=+$('lanes').value;m.left=$('left').checked;m.right=$('right').checked;m.position='';dirty=true;m.checked=false;roadView();update();closeM()})});
+on('layout',()=>{modal('Road layout','<p>Lanes are numbered left to right facing increasing chainage. Check inner and outer wheel path labels against traffic direction.</p><label>Lane count<select id="lanes">'+[1,2,3,4,5,6].map(n=>'<option>'+n+'</option>').join('')+'</select></label><p id="midRow"><label><input id="midLane" type="checkbox"> The middle lane is a centre lane, such as a turning lane</label></p><p><label><input id="left" type="checkbox"> Left shoulder</label><label><input id="right" type="checkbox"> Right shoulder</label></p><button id="setRoad" class="btn dark">Apply layout</button>');$('lanes').value=m.lanes;$('left').checked=m.left;$('right').checked=m.right;$('midLane').checked=!!m.centreLane;const odd=()=>+$('lanes').value%2===1&&+$('lanes').value>1;$('lanes').onchange=()=>$('midRow').hidden=!odd();$('lanes').onchange();on('setRoad',()=>{m.lanes=+$('lanes').value;m.centreLane=odd()&&$('midLane').checked;m.left=$('left').checked;m.right=$('right').checked;m.position='';dirty=true;m.checked=false;roadView();update();closeM()})});
 // Watch the position while the camera is open, so a good fix is usually ready
 // at the shutter. Opening the camera for the next patch ends the last watch, so
 // a late fix from the next spot is never attached to this one.
