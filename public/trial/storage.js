@@ -4,7 +4,7 @@ function homeScreen(){
  ++loadSeq;$('locate').disabled=false;const last=m;
  if(roadMemory){for(const k in roadMemory)$(k).value=roadMemory[k];roadMemory=null}
  m=newState('New test',true);m.welcome=true;m.vol=currentTool().vol;
- if(last){m.lanes=last.lanes;m.left=last.left;m.right=last.right}
+ if(last){m.lanes=last.lanes;m.centreLane=last.centreLane;m.left=last.left;m.right=last.right}
  historyStack=[];dirty=false;recordId=null;pendingPosition='';img=null;blob=null;
  for(const k of ['date','notes','offset'])$(k).value='';
  $('work').classList.add('starting');showWork();roadView();stoneShow();drawTools();

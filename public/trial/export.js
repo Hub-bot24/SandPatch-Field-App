@@ -33,7 +33,7 @@ function jobPhoto(r,i,retake){
  const mime=(r.blob?.type||'').toLowerCase(),format=mime.replace(/^image\//,'')||String(r.m.name||'').split('.').pop().toLowerCase();
  if(!r.blob?.size||!/^jpe?g$|^(png|webp|gif|heic|heif|avif|bmp)$/.test(format))throw Error('Photo missing or unsupported for '+r.id+'. Keep the original and check the register.');
  const f=r.fields,chain=String(f.chain??'').trim();
- const bits=[jobDay(r),jobSlug(f.road)||'Road',chain?'CH'+jobSlug(chain.replace('.','p'),14):r.m.route?.chain===''?'Stop'+(r.m.route.station+1):'NoCH',jobSlug(r.m.position,r.m.route?.lane>1?32:18),String(i+1).padStart(3,'0'),jobSlug(r.id,12)];
+ const bits=[jobDay(r),jobSlug(f.road)||'Road',chain?'CH'+jobSlug(chain.replace('.','p'),14):r.m.route?.chain===''?'Stop'+(r.m.route.station+1):'NoCH',jobSlug(r.m.position,r.m.route?.lane>1||/^Centre lane/.test(r.m.position)?32:18),String(i+1).padStart(3,'0'),jobSlug(r.id,12)];
  return (retake?'Retakes/':'Photos/')+bits.filter(Boolean).join('_')+'.'+(format==='jpeg'?'jpg':format)
 }
 async function jobZip(rows,report=()=>{}){
