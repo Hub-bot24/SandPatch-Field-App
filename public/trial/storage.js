@@ -19,13 +19,20 @@ function storageFailure(){
 function sameSaved(a,b){return !!a?.blob?.size&&a.blob.size===b.blob.size&&JSON.stringify(a.m)===JSON.stringify(b.m)&&JSON.stringify(a.fields)===JSON.stringify(b.fields)}
 function saveError(message){return Object.assign(Error(message),{told:true})}
 async function verifiedPut(row,retry=false){
- const s=row.m.route;
+ const s=row.m.route,seq=loadSeq;
+ // Another window may have changed this test since it was opened here.
+ if(row.id===recordId&&openTime){
+  const now=await storeData('get',row.id);
+  if(now&&now.time!==openTime&&!sameSaved(now,row))throw saveError('This test was changed in another window. Open it again from Register, then make your change.')
+ }
  if(s){
   if(!routeMatches(row,s))throw Error('Run changed');
   if(pref(routeKey)!==routeRaw)throw saveError('The run changed in another window. Close the other window, reopen SandPatch and open the unsaved test.');
   if(values(row.m).depth){
    const plan=routeStore.plans.find(p=>p.id===s.id),live=plan&&routeOrder(plan,s.station).find(x=>x.key===s.key);
-   if(!live||!routeMatches(row,live))throw saveError('The lanes changed, so this position no longer exists. Restore the layout to save it.');
+   // A saved test stays editable after its run list was repaired.
+   const kept=!plan&&row.id===recordId&&records.some(r=>r.id===row.id&&r.m.route?.key===s.key&&values(r.m).depth);
+   if(!kept&&(!live||!routeMatches(row,live)))throw saveError('The lanes changed, so this position no longer exists. Restore the layout to save it.');
    if(records.some(r=>r.id!==row.id&&r.id!==recordId&&r.m.route?.id===s.id&&r.m.route.key===s.key&&!r.m.sample&&routeMatches(r,s)&&values(r.m).depth))throw saveError(s.position+' already has a saved result. Delete or move that test first.');
   }
   if(row.id!==recordId&&values(row.m).depth){
@@ -41,7 +48,8 @@ async function verifiedPut(row,retry=false){
   }else await storeData('put',row)
  }else await storeData('put',row);
  const copy=await storeData('get',row.id);
- if(!copy?.blob?.size||copy.blob.size!==row.blob.size||copy.time!==row.time||JSON.stringify(copy.m)!==JSON.stringify(row.m)||JSON.stringify(copy.fields)!==JSON.stringify(row.fields))throw Error('Read-back failed')
+ if(!copy?.blob?.size||copy.blob.size!==row.blob.size||copy.time!==row.time||JSON.stringify(copy.m)!==JSON.stringify(row.m)||JSON.stringify(copy.fields)!==JSON.stringify(row.fields))throw Error('Read-back failed');
+ openTime=row.time;savedCaptures.set(seq,row.id)
 }
 function connectionLabel(){
  if(typeof fieldStatus==='function')fieldStatus();
@@ -196,11 +204,12 @@ function installHelp(){
 function fieldStatus(){
  const box=$('fieldStatus');if(!box||typeof records==='undefined')return;
  const n=unbackedCount(),items=[];
+ if(keptDraft)items.push(['draft','1 unsaved test','warn']);
  if(isApple()&&!isPhoneApp())items.push(['install','Add to Home Screen first','warn']);
  items.push(['offline',offlineReady?'Works with no signal':'Not ready for no signal',offlineReady?'good':'warn']);
  if(n)items.push(['backup',n+' test'+(n===1?'':'s')+' not backed up',n>=20?'warn':'']);
  box.innerHTML=items.map(([k,text,kind])=>'<button data-state="'+k+'" class="'+kind+'">'+esc(text)+'</button>').join('');
- box.querySelectorAll('button').forEach(b=>b.onclick=b.dataset.state==='install'?installHelp:storageMenu)
+ box.querySelectorAll('button').forEach(b=>b.onclick=({install:installHelp,draft:draftOffer})[b.dataset.state]||storageMenu)
 }
 function storageMenu(){
  modal('Device & backups','<h3>Offline access</h3><p id="offlineStatus"></p><button id="prepareOffline" class="btn full">'+(offlineReady?'Recheck offline files':'Prepare for offline use')+'</button><h3>Protect your records</h3><p>Tests, photos, road runs and profiles stay in this browser. Clearing site data or losing this device can remove them. Back up after each shift and keep a copy elsewhere.</p><div class="actions"><button class="btn dark" id="backupNow">Save backup</button><button class="btn" id="restoreNow">Restore backup</button></div><p id="backupMsg" role="status">Backups include location and photos. Only restore your own files.</p><p class="toolNote">Excel includes every saved test. Download a fresh copy after changes. Use Export job for Excel and photos together. Keep a separate backup to restore the app.</p>');
@@ -211,8 +220,10 @@ on('backups',storageMenu);on('storage',storageMenu);on('how',openFrame);
 on('simulate',demoMenu);on('bringExample',example);
 on('begin',openScanner);on('rulerStart',rulerTest);on('choose',()=>$('file').click());
 on('goHome',()=>{if(!busy)replace(homeScreen)});
-checkOffline();autoOffline();
+checkOffline();autoOffline();placeRestore();
 homeScreen();
+// Before anything can be photographed, so a new test never replaces it.
+const draftHeld=draftHold();draftHeld.catch(()=>{});
 window.addEventListener('pagehide',draftSave);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)draftSave()});
 
