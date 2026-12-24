@@ -495,7 +495,7 @@ function setOutText(p,spots){
 function routeForm(){
  const previous=routeActive();
  modal('Set up road run','<div id="simpleRun" class="runBox">'+
- '<div class="runGrid"><label>Road name<input id="runRoad" placeholder="Enter road name" autocomplete="off"></label><label>Tester<input id="runTester" placeholder="Your name" autocomplete="name"></label></div>'+
+ '<div class="runGrid"><label>Road name<input id="runRoad" placeholder="Enter road name" autocomplete="off"></label><label>Tester<input id="runTester" placeholder="Your name" autocomplete="name"></label>'+guideFields('run')+'</div>'+
  '<h3 class="layoutTitle">Lanes &amp; shoulders</h3>'+
  roadFields({a:1,b:1})+
  '<label class="incDiff"><input type="checkbox" id="runDiff" checked> Include Diff between wheel paths</label>'+
@@ -509,6 +509,9 @@ function routeForm(){
  '<p id="runError" role="alert"></p><div class="runBar"><button class="btn primary full" id="runStartBtn">Start run</button></div></div>');
  for(const name of ['Road','Project','Lot'])$('run'+name).value=$(name.toLowerCase()).value;
  $('runTester').value=pref('tester');
+ let guideTouched=false;
+ const runRoad=()=>({project:$('runProject').value,road:$('runRoad').value}),showGuide=()=>{if(!guideTouched)guideFill('run',runRoad())};
+ showGuide();for(const id of ['runRoad','runProject'])$(id).onchange=showGuide;for(const id of ['runGuide','runProposed'])$(id).onchange=()=>{guideTouched=true};
  $('runStart').value=$('chain').value;
  if(previous){$('runDiff').checked=previous.diff;$('runCentre').checked=!!previous.centre}
  // Never guess the direction. It is saved with every test on the run.
@@ -551,8 +554,10 @@ function routeForm(){
    checkPlan(p);
    const same=routeStore.plans.find(r=>!r.closed&&['road','project','lot','start','end','step','heading','edge','diff','alternate','quick'].every(k=>p[k]===r[k])&&p.centre===!!r.centre&&JSON.stringify(p.sections[0])===JSON.stringify(r.sections?.[0]));
    if(same&&routeCursor(same,records).slot){
-    confirmM('This run already exists',runSummary(same)+'. Resume at the next unfinished photo, or cancel and use a different lot.','Resume',()=>{try{routeUse(same)}catch(e){toast(e.message)}});return
+    const guide=guideRead('run');
+    confirmM('This run already exists',runSummary(same)+'. Resume at the next unfinished photo, or cancel and use a different lot.','Resume',()=>{guideKeep(same,guide);try{routeUse(same)}catch(e){toast(e.message)}});return
    }
+   guideKeep(p,guideRead('run'));
    persist('tester',$('runTester').value.trim());$('tester').value=pref('tester');initials();
    routeUse({...p,id:crypto.randomUUID().toUpperCase()})
   }catch(e){if(!$('body').querySelector('.fieldWarn'))routeError(e)}
