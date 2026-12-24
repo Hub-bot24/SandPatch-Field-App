@@ -96,3 +96,53 @@ function guidePick(done=closeM){
  }
  show()
 }
+
+// Part 4K 6.2.2 and TN175 3.4.1: from 0.3 L/m2 between the wheel paths and the
+// rest of the lane, consider a variable spray rate. Checked lane by lane at each
+// stop of a road run. Notes have no number, so they are never compared.
+const laneLimit=3; // tenths of a L/m2
+function laneFlags(rows,guideFor=r=>guideOf(r.fields)){
+ const stops=new Map(),flags=[];
+ for(const r of rows){
+  const s=r.m.route;if(!s||r.m.sample||!values(r.m).depth)continue;
+  const id=s.id+'|'+s.station;if(!stops.has(id))stops.set(id,new Map());
+  const seen=stops.get(id).get(s.key);if(!seen||seen.time<r.time)stops.get(id).set(s.key,r)
+ }
+ for(const stop of stops.values()){
+  const tested=[...stop.values()].map(r=>{
+   const a=rowAllowance(r,guideFor(r)),v=a.values||(a.value==null?null:[a.value]);
+   return {r,s:r.m.route,v:v&&v.map(x=>Math.round(x*10))}
+  });
+  for(const side of ['A','B']){
+   const plan=routeStore.plans.find(p=>p.id===tested[0].s.id),layout=plan&&roadLayout(plan,tested[0].s.station);
+   const inner=layout?layout[side==='A'?'a':'b']:Math.max(...tested.filter(t=>t.s.side===side).map(t=>t.s.lane));
+   for(let lane=1;lane<=inner;lane++){
+    // The shoulder is beside the outer lane and the centre line beside the inner one.
+    const here=tested.filter(({s})=>s.path==='C'?lane===inner:s.side===side&&(s.path==='S'?lane===1:s.lane===lane));
+    const paths=here.filter(t=>t.v&&'LR'.includes(t.s.path)),others=here.filter(t=>t.v&&!'LR'.includes(t.s.path));
+    let least=0,most=0;const ids=new Set();
+    for(const w of paths)for(const o of others){
+     const [a,b,c,d]=[w.v[0],w.v.at(-1),o.v[0],o.v.at(-1)],top=Math.max(d-a,b-c);
+     if(top<laneLimit)continue;
+     least=Math.max(least,c-b,a-d);most=Math.max(most,top);ids.add(w.r.id).add(o.r.id)
+    }
+    if(!ids.size)continue;
+    const s=paths[0].s,sure=least>=laneLimit;
+    flags.push({ids,sure,stop:s,place:s.direction+(inner>1?' lane '+lane:''),
+     text:'Texture allowance '+(sure?'differs':'may differ')+' by '+((sure?least:most)/10).toFixed(1)+' L/m² across this lane. Consider a variable spray rate.'})
+   }
+  }
+ }
+ return flags
+}
+function laneNote(row){
+ const s=row.m.route;if(!s)return '';
+ const flag=laneFlags(records.filter(r=>r.m.route?.id===s.id&&r.m.route.station===s.station)).find(f=>f.ids.has(row.id));
+ return flag?'. '+flag.text:''
+}
+// Excel shows the flag beside every patch that takes part in it.
+function laneColumn(rows){
+ const text=new Map();
+ for(const f of laneFlags(rows))for(const id of f.ids)text.set(id,[text.get(id),f.place+': '+f.text].filter(Boolean).join(' '));
+ return text
+}

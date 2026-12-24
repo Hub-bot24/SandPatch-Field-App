@@ -43,6 +43,7 @@ function bookFor(rows,skips=[]){
   sheets.Retakes.push(['Direction','direction',16])
  }
  if(rows.some(r=>r.spreader_mean_mm))sheets['Capture checks'].splice(4,0,['Spreader photo mean Ø (mm)','spreader_mean_mm',28],['Mean Ø used (mm)','mean_mm',19]);
+ if(rows.some(r=>r.lane_check))sheets['Test results'].push(['Across the lane','lane_check',58]);
  if(rows.some(r=>r.photoFile)){
   for(const name of ['Test results','Retakes'])sheets[name].push(['Photo file','photoFile',55]);
   sheets['Capture checks'].at(-1)[2]=55
@@ -73,7 +74,7 @@ let workbook=null;
 function syncExcel(){
  const live=records.filter(r=>!r.m.sample);
  // Rendering the entire register on every shot blocks the next shutter.
- workbook=live.length?()=>bookFor(live.map(dataRow),typeof routeSkips==='function'?routeSkips():[]):null;
+ workbook=live.length?()=>{const lanes=laneColumn(live);return bookFor(live.map(r=>({...dataRow(r),lane_check:lanes.get(r.id)||''})),typeof routeSkips==='function'?routeSkips():[])}:null;
  if(typeof routeRefresh==='function')routeRefresh();
  if($('zipLog')&&$('zipHome'))$('zipLog').disabled=$('zipHome').disabled=!live.length;
  $('xlsx').disabled=$('excelHome').disabled=!workbook;$('listLog').disabled=$('listHome').disabled=!live.some(r=>values(r.m).depth);
