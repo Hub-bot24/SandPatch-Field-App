@@ -53,10 +53,13 @@ async function readForm(file){
  const strings=[...text('xl/sharedStrings.xml').matchAll(/<si>([\s\S]*?)<\/si>|<si\/>/g)].map(x=>listText((x[1]||'').replace(/<rPh[\s\S]*?<\/rPh>/g,'')));
  const rels=text('xl/_rels/workbook.xml.rels');
  const target=id=>{const t=[...rels.matchAll(/<Relationship [^>]*>/g)].find(x=>x[0].includes(' Id="'+id+'"'))?.[0].match(/ Target="([^"]+)"/)[1];return t&&(t[0]==='/'?t.slice(1):'xl/'+t)};
+ let form;
  for(const tag of text('xl/workbook.xml').match(/<sheet [^>]*>/g)||[]){
   const path=target(tag.match(/r:id="([^"]+)"/)?.[1]);let xml=text(path);
   const read=ref=>{const c=xml.match(listCell(ref));if(!c?.[2])return '';const v=c[2].match(/<v>([\s\S]*?)<\/v>/)?.[1]??'';return / t="s"/.test(c[1])?strings[v]??'':/ t="inlineStr"/.test(c[1])?listText(c[2]):listText(v)};
   if(!xml||Object.entries(listLabels).some(([ref,want])=>!want.test(read(ref).trim())))continue;
+  // Readings on a second patch sheet would stay in every new list.
+  if(form)throw listError('That file has more than one patch sheet. Choose your blank form, not a filled list.');
   // Shared formulas are written out so any one row can be changed safely.
   const shared={},formulas={};
   for(const [,ref,body] of xml.matchAll(/<c r="([A-Z]+\d+)"[^>]*?(?:\/>|>([\s\S]*?)<\/c>)/g)){
@@ -74,16 +77,10 @@ async function readForm(file){
   }
   const method=read('AB10');
   for(const ref of ['H5','H6','H7','H8','H9','H10','H12','V12','AB5','AB6','AB7','AB8','AB9','A16','A23','A24','A28','A29'])xml=listSet(xml,ref);
-  // The allowance table is kept inside the form as a copy of the linked workbook.
-  const allowance={},link=first.AM?.match(/^INDEX\(\[(\d+)\]([^!]+)!([A-Z]+):\3,MATCH\(AK16,\[\1\]\2!([A-Z]+):\4,0\)\)$/);
-  if(link){
-   const ext=text('xl/externalLinks/externalLink'+link[1]+'.xml'),at=[...ext.matchAll(/<sheetName val="([^"]*)"/g)].findIndex(x=>listText(x[1])===link[2]);
-   const from=ext.indexOf('<sheetData sheetId="'+at+'"'),cells=at<0||from<0?{}:Object.fromEntries([...ext.slice(from,ext.indexOf('</sheetData>',from)).matchAll(/<cell r="(\w+)"([^>]*)><v>([^<]*)<\/v>/g)].map(x=>[x[1],/ t="/.test(x[2])?listText(x[3]):+x[3]]));
-   for(const [ref,key] of Object.entries(cells))if(ref.replace(/\d+/,'')===link[4]&&!(key in allowance))allowance[key]=cells[link[3]+ref.match(/\d+/)[0]]??0
-  }
   const known=Object.entries(listKnown).every(([c,f])=>!first[c]||first[c].replace(/\s/g,'')===f.replace(/\s/g,''));
-  return {parts,path,name,xml,tag,filled:c=>c in formulas,method,first,known,allowance,linked:!!link&&!!Object.keys(allowance).length}
+  form={parts,path,name,xml,tag,filled:c=>c in formulas,method,first,known}
  }
+ if(form)return form;
  throw listError('That is not the sand patch form. It needs Street Name in A14 and the first patch in row 16.')
 }
 
@@ -103,6 +100,13 @@ function listReading(r){
  return {ds,mean,texture:4*r.m.vol*1000/(Math.PI*mean*mean)}
 }
 const listKey=(r,proposed)=>[listStone(r.fields.stone),String(proposed).slice(0,2),Number(texture1(listReading(r).texture))].join(' - ');
+// The allowance as a formula, so it follows a diameter corrected in Excel. It
+// says so when a stone size there no longer matches the bands it was made for.
+function listAllowance(r,row,head){
+ const {bands,paved}=allowanceRow(head.guide,r.fields.stone,head.proposed);if(!bands)return;
+ const quote=v=>typeof v==='number'?v:'"'+v+'"',stone=listStone(r.fields.stone),same='H'+row+'='+quote(stone)+(paved?'':',H$10='+head.proposed);
+ return 'IF(AG'+row+'="","",IF(AND('+same+'),LOOKUP(ROUND(10*ROUND(AG'+row+',1),0),{'+bands.map(b=>Math.round(b[0]*10))+'},{'+bands.map(([,...v])=>v.length>1?quote(v.map(allowanceNumber).join(' or ')):quote(v[0]))+'}),"Remake list"))'
+}
 function listPages(rows){
  const plans=[...new Set(rows.map(r=>r.m.route?.id))],day=r=>String(r.fields.date||'').slice(0,10);
  // Planned stops go by chainage along the run, so a stop added later still lands in its place.
@@ -136,13 +140,13 @@ function listPage(form,page,head,skips){
  put('H12',head.mould);put('V12',head.ruler);put('AB8',one(rows.map(r=>r.fields.tester)).join(', '));put('AB10',head.method);
  if(/^\d{4}-\d\d-\d\d$/.test(page.day))put('AB7',Date.parse(page.day+'T00:00:00Z')/864e5+25569);
  const road=rows[0].fields.road;put('A16',road);if(page.rows.some(([n])=>n>=24))put('A24',road);
- const used=new Map(page.rows),notes=[];
+ const used=new Map(page.rows),notes=[],told=new Set;
  for(const row of listRows){
   const r=used.get(row),f=Object.fromEntries(Object.entries(form.first).map(([c,t])=>[c,listShift(t,row-16)]));
   if(r){
    const spot=listSpot(r),stone=listStone(r.fields.stone),{ds,mean,texture}=listReading(r),key=listKey(r,head.proposed);
    put('H'+row,stone);if(typeof stone==='number')put('K'+row,'mm');
-   put('N'+row,spot.chain);put('R'+row,spot.direction);put('P'+row,spot.offset==='100'?'100 m':number(spot.offset));
+   put('N'+row,spot.chain);put('R'+row,spot.direction);put('P'+row,number(spot.offset)===100?spot.offset+' m':number(spot.offset));
    ds.forEach((d,i)=>put(listDiameters[i]+row,d));
    if(r.fields.notes)notes.push([spot.chain===''?'':typeof spot.chain==='number'?'CH '+spot.chain:spot.chain,spot.direction,spot.offset].filter(x=>x!=='').join(' ')+': '+String(r.fields.notes).trim());
    // The form works out 50 mL. Any other volume is written in its place.
@@ -150,16 +154,21 @@ function listPage(form,page,head,skips){
    if(form.known){
     const v={AD:mean,AG:texture,AK:key,AL:texture};
     for(const c in v)if(f[c])xml=listSet(xml,c+row,v[c],f[c]);
-    if(f.AM&&form.linked)xml=listSet(xml,'AM'+row,form.allowance[key]??'#N/A',f.AM)
+   }
+   if(f.AM){
+    const a=rowAllowance(r,head);if(a.note)told.add('Note '+a.note+': '+a.why);if(a.borderline)told.add('Two values: that texture is in two bands of the table, so choose one.');
+    xml=listSet(xml,'AM'+row,a.text?a.value??a.text:a.missing?'':'Not in '+guideNames[head.guide],listAllowance(r,row,head))
    }
   }else if(form.known){
    for(const c of ['AD','AG','AK','AL'])if(form.filled(c+row))xml=listSet(xml,c+row,'',f[c]);
-   if(form.filled('U'+row))xml=listSet(xml,'U'+row,50,f.U);
-   if(form.filled('AM'+row)&&form.linked)xml=listSet(xml,'AM'+row,'#N/A',f.AM)
+   if(form.filled('U'+row))xml=listSet(xml,'U'+row,50,f.U)
   }
+  // The form's own allowance table may not match the guide chosen for this road.
+  if(!r&&form.filled('AM'+row))xml=listSet(xml,'AM'+row)
  }
  const unproven=rows.filter(r=>r.m.frame?.spreader&&!values(r.m).hand).length;
  if(unproven)notes.push((unproven===rows.length?'All':unproven+' of '+rows.length)+' readings on this page are from the spreader photo, not yet proven against a ruler.');
+ if(form.first.AM)notes.push('Allowances in L/m2 from '+guideTable[head.guide]+(head.proposed?', '+head.proposed+' mm proposed':'')+'.',...told);
  if(skips.length)notes.push('Not tested: '+skips.map(s=>[s.stop_no?'Stop '+s.stop_no:'CH '+s.chain,s.position].join(' ')+' ('+s.reason+')').join('; '));
  const text=notes.join('\n');
  if(text){
@@ -241,29 +250,30 @@ async function patchList(){
  }
  if(!groups.length){modal('My patch list','<p>Save a test first.</p>');return}
  const all=listSettings();
- modal('My patch list','<div class="runBox"><label>Road<select id="listJob"></select></label><div class="runGrid"><label>Proposed aggregate size<select id="listProposed"><option value="">Not set</option>'+stoneSizes.map(s=>'<option value="'+s+'">'+s+' mm</option>').join('')+'</select></label><label>Test method<select id="listMethod"><option>Q705</option><option>AG:PT/T250</option></select></label><label>Customer<input id="listCustomer"></label><label>Contract / job no.<input id="listContract"></label><label>Mould ID<input id="listMould"></label><label>Ruler<input id="listRuler"></label></div><p id="listNote"></p><button class="btn primary full" id="listMake">Make Excel list</button><button class="textBtn" id="listChange">Use a different blank form</button>'+file+'</div>');
+ modal('My patch list','<div class="runBox"><label>Road<select id="listJob"></select></label><div class="runGrid">'+guideFields('list')+'<label>Test method<select id="listMethod"><option>Q705</option><option>AG:PT/T250</option></select></label><label>Customer<input id="listCustomer"></label><label>Contract / job no.<input id="listContract"></label><label>Mould ID<input id="listMould"></label><label>Ruler<input id="listRuler"></label></div><p id="listNote"></p><button class="btn primary full" id="listMake">Make Excel list</button><button class="textBtn" id="listChange">Use a different blank form</button>'+file+'</div>');
  groups.forEach((g,i)=>$('listJob').add(new Option(jobLabel(g[0])+' ('+g.length+')',String(i))));
  const rows=()=>groups[+$('listJob').value];
  function show(){
   const r=rows(),mine=all.jobs?.[jobKey(r[0])]||{},last=all.last||{},marks=[...new Set(r.map(x=>x.m.tool?.mark).filter(Boolean))].join(', ');
-  $('listProposed').value=mine.proposed||'';$('listContract').value=mine.job||'';$('listCustomer').value=mine.customer??last.customer??'';
+  guideFill('list',r[0].fields);$('listContract').value=mine.job||'';$('listCustomer').value=mine.customer??last.customer??'';
   $('listMethod').value=mine.method||last.method||'Q705';$('listMould').value=mine.mould??(marks||last.mould||'');$('listRuler').value=mine.ruler??last.ruler??'';note()
  }
  function note(){
   const r=rows(),n=r.filter(x=>!x.fields.stone).length,v=r.filter(x=>x.m.vol!==50).length;
-  $('listNote').textContent=[n?n+' of '+r.length+' patches have no existing stone size.':'',$('listProposed').value?'':'Without a proposed size, the allowance stays blank.',v?v+' used a sand volume other than 50 mL. The list shows the volume used.':''].filter(Boolean).join(' ')
+  $('listNote').textContent=[n?n+' of '+r.length+' patches have no existing stone size.':'',$('listProposed').value?'':'Without a proposed size, seals get no allowance.',v?v+' used a sand volume other than 50 mL. The list shows the volume used.':''].filter(Boolean).join(' ')
  }
  $('listJob').onchange=show;$('listProposed').onchange=note;show();
  on('listChange',()=>$('listInput').click());choose();
  on('listMake',async()=>{
-  const r=rows(),head={proposed:$('listProposed').value,method:$('listMethod').value,customer:$('listCustomer').value.trim(),job:$('listContract').value.trim(),mould:$('listMould').value.trim(),ruler:$('listRuler').value.trim()},button=$('listMake');
+  const r=rows(),head={...guideRead('list'),method:$('listMethod').value,customer:$('listCustomer').value.trim(),job:$('listContract').value.trim(),mould:$('listMould').value.trim(),ruler:$('listRuler').value.trim()},button=$('listMake');
   button.disabled=true;button.textContent='Filling the list…';
+  guideKeep(r[0].fields,guideRead('list'));
   persist(listPref,JSON.stringify({last:{customer:head.customer,method:head.method,mould:head.mould,ruler:head.ruler},jobs:{...all.jobs,[jobKey(r[0])]:head}}));
   try{
    const key=JSON.parse(jobKey(r[0])),skips=routeSkips().filter(s=>['project','road','lot'].every((k,i)=>String(s[k]??'').trim()===key[i]));
    const form=await readForm(saved.file),out=fillForm(form,r,head,skips);
-   const none=form.linked&&head.proposed?r.filter(x=>!(listKey(x,head.proposed) in form.allowance)).length:0;
-   offerFile(out,'-'+(jobSlug(r[0].fields.road)||'Road')+'.xlsx','List ready',r.length+' patch'+(r.length===1?'':'es')+' in your own form.'+(none?' '+none+' ha'+(none===1?'s':'ve')+' no allowance in the form\'s table for that existing and proposed size.':''))
+   const got=r.map(x=>rowAllowance(x,head)),count=(n,one,many)=>n?' '+n+' '+(n===1?one:many)+'.':'';
+   offerFile(out,'-'+(jobSlug(r[0].fields.road)||'Road')+'.xlsx','List ready',r.length+' patch'+(r.length===1?'':'es')+' in your own form. Allowances from '+guideNames[head.guide]+'.'+count(got.filter(a=>a.note).length,'patch has a note instead of a number','patches have a note instead of a number')+count(got.filter(a=>a.borderline).length,'patch is borderline and shows two values','patches are borderline and show two values')+count(got.filter(a=>!a.text).length,'patch has no allowance','patches have no allowance'))
   }catch(e){button.disabled=false;button.textContent='Make Excel list';$('listError').textContent=e?.told?e.message:'Could not fill the list. Your tests are safe.'}
  })
 }

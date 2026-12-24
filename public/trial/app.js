@@ -242,7 +242,7 @@ function stoneDefault(key){
 function stoneShow(){
  const key=stoneKey();
  if(key&&stoneUnnamed.value){if(!stoneUnnamed.used)stoneKeep(key,stoneUnnamed.value);stoneUnnamed={value:'',used:false}}
- $('stone').value=key?stoneDefault(key):stoneUnnamed.value;stoneAt=key;stonePaint()
+ guideNamed();$('stone').value=key?stoneDefault(key):stoneUnnamed.value;stoneAt=key;stonePaint()
 }
 // Typing another road name brings up that road's size, never the last road's.
 function stoneSync(){
@@ -273,6 +273,7 @@ function stonePaint(){
   $(id).classList.toggle('unset',!v);
   $(id).innerHTML='<span>Existing road stone</span><b>'+(v?esc(stoneText(v)):'Not set')+'</b><em>'+(v?'Change':'Set size')+'</em>'
  }
+ guidePaint()
 }
 const stoneButtons=()=>'<div class="stoneGrid">'+stoneSizes.map(s=>'<button type="button" class="btn" data-stone="'+s+'" aria-label="'+s+' millimetres" aria-pressed="'+($('stone').value===s)+'">'+s+'</button>').join('')+'<button type="button" class="btn" id="stoneOther">Other</button></div>';
 function stonePick(done=closeM,typing=false){
@@ -295,6 +296,7 @@ function stoneFirst(go){
  $('body').insertAdjacentHTML('beforeend','<button class="textBtn" id="stoneSkip">Not now</button>');on('stoneSkip',next)
 }
 for(const id of ['stoneHome','stoneLine'])on(id,()=>{if(!busy)stonePick()});
+for(const id of ['guideHome','guideLine'])on(id,()=>{if(!busy)guidePick()});
 function roadView(){
  if(typeof routePaint==='function')routePaint();
  let gps=m.gps;
