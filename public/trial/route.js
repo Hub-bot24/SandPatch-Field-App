@@ -329,6 +329,7 @@ function routeUse(plan){
  }
  store.active=plan?.id||'';
  routeWrite(store);closeM();stoneUnnamed={value:'',used:false};
+ persist(placeKey,'');
  if(!plan){
   for(const k of ['road','chain','direction','lot','project'])$(k).value=''
  }

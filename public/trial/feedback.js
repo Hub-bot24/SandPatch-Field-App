@@ -121,6 +121,22 @@ async function settleLocation(gpsPromise,row,seq,state){
   }
  }
 }
+// A ruler or tape test is often saved before the phone has a fix.
+const savedCaptures=new Map();
+async function lateGPS(seq,fix){
+ const row=records.find(r=>r.id===savedCaptures.get(seq)),here=seq===loadSeq&&recordId===row?.id;
+ if(here)$('locate').disabled=false;
+ try{
+  if(!row||row.m.gps)return;
+  if(!fix){if(!here)toast('The last test has no GPS.');return}
+  if(await addGPSIfUnchanged(row,fix)){
+   const cached=records.find(r=>r.id===row.id);if(cached&&!cached.m.gps)cached.m.gps=fix;
+   if(here&&!m.gps){m.gps=fix;roadView();update()}
+   syncExcel()
+  }
+ }catch{toast('GPS could not be added to the last test. Open it in Register and use GPS there.')}
+ finally{if(here&&outcome.open&&outcome.className==='passed')gpsLabel(m)}
+}
 async function addGPSIfUnchanged(row,fix){
  // The capture time identifies the photo, so editing its notes first is fine.
  const tx=await storeTx('tests','readwrite');
