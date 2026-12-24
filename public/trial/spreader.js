@@ -1,0 +1,328 @@
+'use strict';
+// Photo scale from the spreader left standing in the middle of the patch.
+//
+// The dark base is a circle of known size on pale sand, so its outline gives
+// millimetres per pixel. Three things are corrected, because each one alone
+// can put a diameter out by 1 to 2%:
+//  1. Height. The outline seen from above is the top of the metal disc, which
+//     sits above the sand by the thickness of the base, so it looks bigger
+//     than a circle drawn on the sand would.
+//  2. Tilt. The top of the tube stands a known height above the disc. Where it
+//     appears against the base shows the angle the phone looks down at. The
+//     outline of the base cannot show this: seen at an angle it gets shorter,
+//     but its side wall comes into view and makes it longer again.
+//  3. Light. Edges are placed half-way between dark and bright in linear
+//     light. In the stored photo values, blur moves a half-way edge towards
+//     the dark side, which makes the base read small and the sand read big.
+const spreaderDefaults={pad:75.1,disc:75.1,base:8.4,height:74,tube:34.2};
+const spreaderLimits={view:10,aim:6,rms:.12,support:.45,gap:130,minRadius:45,lens:.601};
+const LINEAR=(()=>{const t=new Float32Array(256);for(let i=0;i<256;i++)t[i]=255*Math.pow(i/255,2.2);return t})();
+function linearGray(data,w,h){
+ const g=new Float32Array(w*h);
+ for(let i=0;i<g.length;i++)g[i]=(LINEAR[data[4*i]]+2*LINEAR[data[4*i+1]]+LINEAR[data[4*i+2]])/4;
+ return g
+}
+// Rough position: vote for centres of circles that are dark inside.
+function spreaderCandidates(lin,w,h){
+ const q=Math.max(1,Math.round(Math.min(w,h)/360)),W=Math.floor(w/q),H=Math.floor(h/q),small=new Float32Array(W*H);
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  let s=0;for(let j=0;j<q;j++)for(let i=0;i<q;i++)s+=lin[(y*q+j)*w+x*q+i];
+  small[y*W+x]=Math.sqrt(s/(q*q)/255)*255
+ }
+ const g=q>1?blur(small,W,H,1):small,short=Math.min(W,H),low=Math.max(4,Math.round(short*.035)),high=Math.round(short*.17);
+ const votes=new Float32Array(W*H),edges=[],m=Math.round(short*.06);
+ for(let y=m;y<H-m;y++)for(let x=m;x<W-m;x++){
+  const i=y*W+x,gx=g[i+1]-g[i-1],gy=g[i+W]-g[i-W],s=Math.hypot(gx,gy);
+  if(s<14||s<.16*(g[i]+20))continue;
+  const ux=gx/s,uy=gy/s,k=Math.min(1,s/60);edges.push([x,y,ux,uy,k]);
+  for(let r=low;r<=high;r++){
+   const cx=Math.round(x-ux*r),cy=Math.round(y-uy*r);
+   if(cx>0&&cy>0&&cx<W&&cy<H)votes[cy*W+cx]+=k/r
+  }
+ }
+ const smooth=blur(votes,W,H,1),picks=[];
+ for(let n=0;n<5;n++){
+  let best=0,at=0;for(let i=0;i<smooth.length;i++)if(smooth[i]>best){best=smooth[i];at=i}
+  if(!best)break;
+  const cx=at%W,cy=at/W|0,ring=new Float32Array(high+3);
+  for(const [x,y,ux,uy,k] of edges){
+   const dx=x-cx,dy=y-cy,r=Math.hypot(dx,dy);
+   if(r>=low&&r<=high&&(dx*ux+dy*uy)/r>.9)ring[Math.round(r)]+=k/r
+  }
+  const sum=Array.from(ring,(v,i)=>v+(ring[i-1]||0)+(ring[i+1]||0)),top=Math.max(...sum);
+  // The base is the outer ring. The tube makes smaller rings inside it.
+  for(let r=high;r>low;r--)if(sum[r]>top*.4&&sum[r]>=sum[r-1]&&sum[r]>=(sum[r+1]||0)){picks.push([(cx+.5)*q,(cy+.5)*q,r*q,best]);if(picks.length%2===0)break}
+  for(let y=Math.max(0,cy-5);y<=Math.min(H-1,cy+5);y++)for(let x=Math.max(0,cx-5);x<=Math.min(W-1,cx+5);x++)smooth[y*W+x]=0
+ }
+ return picks
+}
+function sampler(g,w,h){
+ return (x,y)=>{
+  const i=Math.floor(x),j=Math.floor(y);if(i<0||j<0||i>=w-1||j>=h-1)return NaN;
+  const u=x-i,v=y-j,k=j*w+i;
+  return (g[k]*(1-u)+g[k+1]*u)*(1-v)+(g[k+w]*(1-u)+g[k+w+1]*u)*v
+ }
+}
+// Every dark-to-bright step along rays out from the centre, placed at its
+// half-way level. A ray can hold several: the base, a shadow, the sand edge.
+function outlineSteps(at,cx,cy,r0,rays){
+ const out=[],from=r0*.55,to=r0*1.6,n=Math.round((to-from)*2),p=new Float32Array(n);
+ for(let j=0;j<rays;j++){
+  const t=j*2*Math.PI/rays,ux=Math.cos(t),uy=Math.sin(t);let bad=false;
+  for(let k=0;k<n;k++){
+   const r=from+k/2,x=cx+ux*r,y=cy+uy*r,v=(at(x,y)+at(x-uy,y+ux)+at(x+uy,y-ux))/3;
+   if(v!==v){bad=true;break}p[k]=v
+  }
+  if(bad)continue;
+  for(let k=n-2,next=p[n-1];k>0;k--){const here=p[k];p[k]=(p[k-1]+here+next)/3;next=here}
+  const found=[];
+  for(let k=16;k<n-16;k++){
+   const d=p[k+3]-p[k-3];
+   if(d<=0||d<p[k+2]-p[k-4]||d<p[k+4]-p[k-2])continue;
+   // Levels either side are read where this step flattens out, not at a
+   // fixed distance, so a shadow edge just beyond does not shift it.
+   const flat=.3*(p[k+1]-p[k-1]);let a=k-2,b=k+2;
+   while(a>k-14&&p[a+1]-p[a-1]>flat)a--;
+   while(b<k+14&&p[b+1]-p[b-1]>flat)b++;
+   const lo=(p[a]+p[a-1])/2,hi=(p[b]+p[b+1])/2;
+   if(hi-lo<6||hi-lo<.25*(hi+lo))continue;
+   const mid=(lo+hi)/2;let best=null;
+   for(let i=k-7;i<k+7;i++)if(p[i]<mid&&p[i+1]>=mid){const s=i+(mid-p[i])/(p[i+1]-p[i]);if(best===null||Math.abs(s-k)<Math.abs(best-k))best=s}
+   if(best===null)continue;
+   const r=from+best/2;
+   if(found.length&&r-found[found.length-1][2]<2)continue;
+   found.push([cx+ux*r,cy+uy*r,r,j,hi/(lo+1)])
+  }
+  // A second step close outside is usually the edge of the base's shadow.
+  found.forEach((f,i)=>{f[5]=i+1<found.length&&found[i+1][2]-f[2]<r0*.4;if(i<4)out.push(f)})
+ }
+ return out
+}
+// Ellipse through points as P x² + 2Q xy + R y² = 1 about its own centre.
+function fitEllipse(points,cx,cy,r){
+ const M=Array.from({length:5},()=>Array(6).fill(0));
+ for(const [px,py] of points){
+  const x=(px-cx)/r,y=(py-cy)/r,row=[x*x-y*y,2*x*y,x,y,1,x*x+y*y];
+  for(let i=0;i<5;i++)for(let j=0;j<6;j++)M[i][j]+=row[i]*row[j]
+ }
+ const v=solve(M);if(!v)return null;
+ const [a,b,c,d,e]=v,P=1-a,Q=-b,R=1+a,det=P*R-Q*Q;if(!(det>0))return null;
+ const ox=(c/2*R-d/2*Q)/det,oy=(d/2*P-c/2*Q)/det,k=e+P*ox*ox+2*Q*ox*oy+R*oy*oy;if(!(k>0))return null;
+ const m=(P+R)/2,s=Math.hypot((P-R)/2,Q);
+ return {cx:cx+ox*r,cy:cy+oy*r,P:P/k/(r*r),Q:Q/k/(r*r),R:R/k/(r*r),major:r*Math.sqrt(k/(m-s)),minor:r*Math.sqrt(k/(m+s))}
+}
+const ellipseOff=(e,x,y)=>{const dx=x-e.cx,dy=y-e.cy;return Math.sqrt(e.P*dx*dx+2*e.Q*dx*dy+e.R*dy*dy)-1};
+function roughOutline(all,cx,cy,r0,rays){
+ const clear=all.filter(s=>!s[5]),steps=clear.length>rays*.4?clear:all;
+ // Start from the ring most rays agree on, so a shadow cannot pull the fit.
+ let best=0,mode=r0;
+ for(let r=r0*.7;r<=r0*1.4;r+=r0*.01){const c=steps.filter(s=>Math.abs(s[2]-r)<r0*.05).length;if(c>best){best=c;mode=r}}
+ let use=steps.filter(s=>Math.abs(s[2]-mode)<r0*.07),e=null;
+ for(let i=0;i<7;i++){
+  if(use.length<rays*.3)return null;
+  const f=fitEllipse(use,cx,cy,mode);if(!f||!(f.major<r0*1.7&&f.minor>r0*.5))return null;
+  e=f;const tol=Math.max(.012,.06/(1+i));
+  use=steps.filter(s=>Math.abs(ellipseOff(e,s[0],s[1]))<tol)
+ }
+ return e
+}
+// Top of the tube: its outer edge and the edge of its hole are circles about
+// one centre, so both vote for the same point whatever their brightness.
+function tubeTop(lin,w,h,e){
+ const R=e.major,half=Math.ceil(R*1.28),x0=Math.round(e.cx)-half,y0=Math.round(e.cy)-half,N=2*half+1;
+ if(x0<2||y0<2||x0+N>w-2||y0+N>h-2)return null;
+ const g=new Float32Array(N*N);
+ for(let y=0;y<N;y++)for(let x=0;x<N;x++)g[y*N+x]=Math.sqrt(lin[(y0+y)*w+x0+x]/255)*255;
+ const s=blur(g,N,N,1),votes=new Float32Array(N*N),low=Math.round(R*.34),high=Math.round(R*.68),edges=[];
+ for(let y=2;y<N-2;y++)for(let x=2;x<N-2;x++){
+  if(Math.hypot(x-half,y-half)>R*1.26)continue;
+  const i=y*N+x,gx=s[i+1]-s[i-1],gy=s[i+N]-s[i-N],m=Math.hypot(gx,gy);
+  if(m<5||m<.07*(s[i]+20))continue;
+  const ux=gx/m,uy=gy/m,k=Math.min(1,m/30),dx=x-half,dy=y-half,d=Math.hypot(dx,dy);
+  // The base's own outline is not the tube.
+  if(d>R*.88&&d<R*1.14&&Math.abs(dx*ux+dy*uy)>d*.9)continue;
+  edges.push([x,y,ux,uy,k]);
+  for(let r=low;r<=high;r++)for(const sign of [-1,1]){
+   const cx=Math.round(x+sign*ux*r),cy=Math.round(y+sign*uy*r);
+   if(cx>=0&&cy>=0&&cx<N&&cy<N)votes[cy*N+cx]+=k/r
+  }
+ }
+ const v=blur(votes,N,N,2);let best=0,at=0;
+ for(let i=0;i<v.length;i++)if(v[i]>best&&Math.hypot(i%N-half,(i/N|0)-half)<R*.8){best=v[i];at=i}
+ if(!best)return null;
+ let cx=at%N,cy=at/N|0;
+ // Radius of the strongest ring about that centre, then its centre by fit.
+ const ring=new Float32Array(high+3);
+ for(const [x,y,ux,uy,k] of edges){const dx=x-cx,dy=y-cy,r=Math.hypot(dx,dy);if(r>=low&&r<=high&&Math.abs(dx*ux+dy*uy)/r>.92)ring[Math.round(r)]+=k/r}
+ let top=0,r1=0;for(let r=low;r<=high;r++){const t=ring[r-1]+ring[r]+ring[r+1];if(t>top){top=t;r1=r}}
+ const near=edges.filter(([x,y,ux,uy])=>{const dx=x-cx,dy=y-cy,r=Math.hypot(dx,dy);return Math.abs(r-r1)<2.5&&Math.abs(dx*ux+dy*uy)/r>.92});
+ const bins=new Set(near.map(([x,y])=>Math.floor((Math.atan2(y-cy,x-cx)+Math.PI)/(2*Math.PI)*36)%36));
+ if(bins.size<22||near.length<40)return null;
+ const f=fitEllipse(near,cx,cy,r1);
+ if(f&&Math.hypot(f.cx-cx,f.cy-cy)<4&&f.minor/f.major>.85){cx=f.cx;cy=f.cy}
+ return {x:x0+cx,y:y0+cy,radius:r1,support:bins.size/36}
+}
+// In sun the tube throws a dark band across the sand, pointing away from the
+// sun. Returns its direction in radians, or null when there is none.
+function shadowSide(at,e){
+ const n=72,level=[];
+ for(let j=0;j<n;j++){
+  const t=j*2*Math.PI/n,ux=Math.cos(t),uy=Math.sin(t),v=[];
+  for(let k=1.16;k<=1.46;k+=.03){const x=at(e.cx+ux*e.major*k,e.cy+uy*e.major*k);if(x===x)v.push(x)}
+  level.push(v.length>5?med(v):NaN)
+ }
+ const seen=level.filter(v=>v===v);if(seen.length<n*.8)return null;
+ const usual=med(seen),dark=level.map(v=>v<usual*.45);
+ // Longest run of dark directions, which must be a band and not a half.
+ let best=0,at0=-1;
+ for(let j=0;j<n;j++){if(!dark[j]||dark[(j+n-1)%n])continue;let len=0;while(len<n&&dark[(j+len)%n])len++;if(len>best){best=len;at0=j}}
+ if(best<3||best>18)return null;
+ return (at0+(best-1)/2)*2*Math.PI/n
+}
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],norm=a=>Math.hypot(...a);
+// Which way the base faces, from where the top of the tube is seen. The top
+// sits `rise` mm from the disc centre P along the direction being solved for.
+function facing(P,ray,rise){
+ const dd=dot(ray,ray),dp=dot(ray,P),disc=dp*dp-dd*(dot(P,P)-rise*rise);
+ if(disc<0)return null;
+ const t=(dp-Math.sqrt(disc))/dd;
+ return ray.map((v,i)=>(t*v-P[i])/rise)
+}
+function spreaderPose(steps,rim,e,w,h,dims,rays,shade=null,lens=null){
+ const f=spreaderLimits.lens*Math.hypot(w,h),ox=w/2,oy=h/2;
+ const rTop=(dims.disc||dims.pad)/2,rPad=dims.pad/2,base=dims.base,rise=dims.height;
+ const rayOf=(x,y)=>[(x-ox)/f,(y-oy)/f,1],rimRay=rayOf(rim.x,rim.y);
+ // Distance outside the nearest of: the top of the disc, the pad on the
+ // sand and, when `q` holds a shift, the disc's shadow on the sand. In mm.
+ const off=(q,n,x,y)=>{
+  const d=rayOf(x,y),nd=dot(n,d),np=dot(n,q),t1=np/nd,t2=(np-base)/nd;
+  const a=Math.hypot(t1*d[0]-q[0],t1*d[1]-q[1],t1*d[2]-q[2])-rTop;
+  const bx=t2*d[0]-q[0]+base*n[0],by=t2*d[1]-q[1]+base*n[1],bz=t2*d[2]-q[2]+base*n[2];
+  const b=Math.hypot(bx,by,bz)-rPad;
+  if(q.length<5)return Math.min(a,b);
+  // Shift along two fixed directions; only its part in the sand plane counts.
+  const k=q[3]*n[0]+q[4]*n[1],sx=q[3]-k*n[0],sy=q[4]-k*n[1],sz=-k*n[2];
+  return Math.min(a,b,Math.hypot(bx-sx,by-sy,bz-sz)-rTop)
+ };
+ const z0=f*rTop/e.major;let P=[(e.cx-ox)/f*z0,(e.cy-oy)/f*z0,z0];
+ if(lens)P.push(lens[0],lens[1]);
+ const size=P.length;let n=facing(P,rimRay,rise);
+ if(!n)return {issue:'tubeAngle'};
+ if(shade!==null){
+  // The base's own shadow lies on the same side as the tube's and can pass
+  // for part of the base, so only the half facing the sun is used.
+  steps=steps.filter(s=>Math.cos(s[3]*2*Math.PI/rays-shade)<.09)
+ }else if(!lens){const clear=steps.filter(s=>!s[5]);if(clear.length>rays*.4)steps=clear}
+ let use=steps.filter(s=>Math.abs(ellipseOff(e,s[0],s[1]))<(shade!==null?.1:lens?.06:.03)),rms=9;
+ if(use.length<rays*.2)return {issue:'outline'};
+ for(let round=0;round<4;round++){
+  for(let it=0;it<8;it++){
+   const res=use.map(s=>off(P,n,s[0],s[1])),J=[];
+   for(let k=0;k<size;k++){
+    const Q=P.slice();Q[k]+=.05;const m=facing(Q,rimRay,rise);if(!m)return {issue:'tubeAngle'};
+    J.push(use.map((s,i)=>(off(Q,m,s[0],s[1])-res[i])/.05))
+   }
+   const A=J.map((a,i)=>J.map((b,j)=>a.reduce((s,v,r)=>s+v*b[r],0)+(i===j?1e-6:0)).concat(-a.reduce((s,v,r)=>s+v*res[r],0)));
+   const step=solve(A);if(!step)return {issue:'outline'};
+   P=P.map((v,k)=>v+step[k]);n=facing(P,rimRay,rise);
+   if(!n||!(P[2]>50))return {issue:'tubeAngle'};
+   if(Math.hypot(...step)<.002)break
+  }
+  // One step per ray: the one nearest the model.
+  const nearest=new Map();
+  for(const s of steps){const r=off(P,n,s[0],s[1]),old=nearest.get(s[3]);if(!old||Math.abs(r)<Math.abs(old[1]))nearest.set(s[3],[s,r])}
+  const all=[...nearest.values()],spread=med(all.map(a=>Math.abs(a[1]))),tol=Math.min(.9,Math.max(.22,2.5*1.48*spread))*(round<3?1.6:1);
+  // Sand lying on the disc can only make the outline look smaller, so steps
+  // inside the model are dropped sooner than steps outside it.
+  const keep=all.filter(a=>a[1]<tol&&a[1]>-tol*(round<1?1:round<2?.7:.5));
+  if(keep.length<rays*(shade!==null?.2:.3))return {issue:'outline'};
+  use=keep.map(a=>a[0]);rms=Math.sqrt(keep.reduce((s,a)=>s+a[1]*a[1],0)/keep.length)
+ }
+ const seen=new Set(use.map(s=>s[3]));let gap=0,run=0;
+ for(let j=0;j<2*rays;j++){run=seen.has(j%rays)?0:run+1;gap=Math.max(gap,run)}
+ const shift=lens?Math.hypot(P[3],P[4]):0;P=P.slice(0,3);
+ const view=Math.acos(clamp(-dot(n,P)/norm(P),-1,1))*180/Math.PI;
+ return {P,n,f,rms,shift,shaded:shade!==null,support:seen.size/rays*(shade!==null?2.1:1),gap:Math.min(gap,rays)*360/rays,view,distance:norm(P)}
+}
+// Reads the spreader in a photo. Returns a frame in the same form as the
+// printed 340 mm frame: `corners` are where a 340 mm square lying on the sand,
+// centred under the spreader, would appear in the photo.
+function spreaderFrame(data,w,h,dims){
+ dims={...spreaderDefaults,...Object.fromEntries(Object.entries(dims||{}).filter(([k,v])=>v>0))};
+ const fail=(issue,extra)=>({valid:false,spreader:true,count:0,points:[],issue,...extra});
+ const lin=linearGray(data,w,h),at=sampler(lin,w,h),rays=240;
+ // Try each rough position in full and keep the widest outline that passes.
+ // Rings inside the base (the tube, its hole, sand lying on the disc) can
+ // look like a smaller base, but only the real one has nothing wider.
+ let best=null,worst=null;const tried=[];
+ for(const [cx,cy,r0] of spreaderCandidates(lin,w,h)){
+  if(tried.some(t=>Math.hypot(t[0]-cx,t[1]-cy)<r0*.12&&Math.abs(t[2]-r0)<r0*.12))continue;
+  tried.push([cx,cy,r0]);
+  const first=roughOutline(outlineSteps(at,cx,cy,r0,rays),cx,cy,r0,rays);
+  if(!first)continue;
+  // Take the steps again about the fitted centre, so the rays are even.
+  const size=(first.major+first.minor)/2,steps=outlineSteps(at,first.cx,first.cy,size,rays),e=roughOutline(steps,first.cx,first.cy,size,rays);
+  if(!e||e.minor/e.major<.94)continue;
+  const point=[e.cx,e.cy],note=(issue,extra)=>{if(!worst||e.major>worst.size)worst={size:e.major,out:fail(issue,{points:[point],...extra})}};
+  if(e.major<spreaderLimits.minRadius*Math.min(1,Math.min(w,h)/1440)){note('far');continue}
+  if(Math.min(e.cx,e.cy,w-e.cx,h-e.cy)<e.major*1.3){note('offCentre');continue}
+  const rim=tubeTop(lin,w,h,e);
+  if(!rim){note('noTube');continue}
+  const shade=shadowSide(at,e);let pose=spreaderPose(steps,rim,e,w,h,dims,rays,shade);
+  if(shade===null&&!pose.issue&&pose.rms>spreaderLimits.rms){
+   // High sun: no band from the tube, but the base still throws a thin
+   // shadow on one side. Fit the base and its shadow together.
+   for(let j=0;j<8;j++){
+    const t=j*Math.PI/4,alt=spreaderPose(steps,rim,e,w,h,dims,rays,null,[2.5*Math.cos(t),2.5*Math.sin(t)]);
+    if(!alt.issue&&alt.shift<6&&alt.rms<pose.rms)pose=alt
+   }
+  }
+  if(pose.issue){note(pose.issue);continue}
+  const info={shadow:shade,view:pose.view,rms:pose.rms,support:pose.support,gap:pose.gap,distance:pose.distance,outline:e.major,rim:[rim.x,rim.y]};
+  if(pose.view>spreaderLimits.view){note('angle',info);continue}
+  if(pose.rms>spreaderLimits.rms||pose.support<spreaderLimits.support||pose.gap>(pose.shaded?230:spreaderLimits.gap)){note('outline',info);continue}
+  if(!best||e.major>best.e.major)best={e,pose,info,point}
+ }
+ if(!best)return worst?worst.out:fail('noSpreader');
+ const {pose,info,point}=best;
+ // Flat axes on the sand, lined up with the photo.
+ const {P,n,f}=pose,ox=w/2,oy=h/2,k=dot([1,0,0],n);
+ let e1=[1-k*n[0],-k*n[1],-k*n[2]];e1=e1.map(v=>v/norm(e1));
+ const e2=[n[1]*e1[2]-n[2]*e1[1],n[2]*e1[0]-n[0]*e1[2],n[0]*e1[1]-n[1]*e1[0]],sign=e2[1]<0?-1:1;
+ const centre=P.map((v,i)=>v-dims.base*n[i]);
+ const project=X=>[ox+f*X[0]/X[2],oy+f*X[1]/X[2]];
+ const onSand=(x,y)=>project(centre.map((v,i)=>v+x*e1[i]+sign*y*e2[i]));
+ const corners=[[-170,-170],[170,-170],[170,170],[-170,170]].map(([x,y])=>onSand(x,y));
+ // True where a point of the photo shows the spreader and not the sand.
+ const rTop=(dims.disc||dims.pad)/2+2.5,rPad=dims.pad/2+2.5,rTube=dims.tube/2+2.5,np=dot(n,P);
+ const hidden=(x,y)=>{
+  const d=[(x-ox)/f,(y-oy)/f,1],nd=dot(n,d);
+  const reach=(lift,r)=>{const t=(np+lift)/nd;return Math.hypot(t*d[0]-P[0]-lift*n[0],t*d[1]-P[1]-lift*n[1],t*d[2]-P[2]-lift*n[2])<r};
+  if(reach(0,rTop)||reach(-dims.base,rPad))return true;
+  for(let i=0;i<=8;i++)if(reach(dims.height*i/8,rTube))return true;
+  return false
+ };
+ const mm=dist(onSand(-50,0),onSand(50,0))/100;
+ return {valid:true,spreader:true,count:1,points:[point],corners,residual:pose.rms,pixelsPerMM:mm,hidden,...info}
+}
+// What to tell the person holding the phone, from one frame of the live view.
+// `ready` means the spreader is read and the phone looks nearly straight down
+// the tube, which is when the shots are taken.
+function spreaderAim(data,w,h,dims){
+ const f=spreaderFrame(data,w,h,dims),at=f.points[0]||null;
+ // The top of the tube leans away from the point under the phone, so the
+ // phone has to move the way the top appears to lean.
+ const way=()=>{
+  if(!f.rim||!at)return '';
+  const a=Math.atan2(f.rim[1]-at[1],f.rim[0]-at[0]);
+  return ' '+['\u2192','\u2198','\u2193','\u2199','\u2190','\u2196','\u2191','\u2197'][(Math.round(a/(Math.PI/4))+8)%8]
+ };
+ if(f.valid){
+  if(Math.min(w,h)/f.pixelsPerMM<300)return {ready:false,at,text:'Lift the phone higher'};
+  if(f.view>spreaderLimits.aim)return {ready:false,at,text:'Move over the tube'+way()};
+  return {ready:true,at,text:'Lined up'}
+ }
+ const text={far:'Move closer',offCentre:'Bring the spreader to the middle',noTube:'Look straight down the tube',tubeAngle:'Look straight down the tube',
+  angle:'Move over the tube'+way(),outline:'Base not clear. Wipe sand off it or shade it'}[f.issue]||'Point at the spreader on the sand';
+ return {ready:false,at,text}
+}

@@ -24,7 +24,7 @@ const eslintConfig = defineConfig([
     // vendored rather than fetched from a CDN.
     "public/vendor/**",
     // SandPatch Field v8, a separate plain JavaScript app served at /field/.
-    "public/field/**",
+    "public/field/**", "public/trial/**",
   ]),
 ]);
 

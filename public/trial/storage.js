@@ -1,0 +1,219 @@
+'use strict';
+let offlineReady=false;
+function homeScreen(){
+ ++loadSeq;$('locate').disabled=false;const last=m;
+ if(roadMemory){for(const k in roadMemory)$(k).value=roadMemory[k];roadMemory=null}
+ m=newState('New test',true);m.welcome=true;m.vol=currentTool().vol;
+ if(last){m.lanes=last.lanes;m.left=last.left;m.right=last.right}
+ historyStack=[];dirty=false;recordId=null;pendingPosition='';img=null;blob=null;
+ for(const k of ['date','notes','offset'])$(k).value='';
+ $('work').classList.add('starting');showWork();roadView();stoneShow();drawTools();
+ $('today').textContent=new Date().toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
+ $('gps').textContent=pref('autoGPS')==='0'?'GPS off in preferences':'GPS requested on capture';
+ fieldStatus();applyUpdate()
+}
+function storageFailure(){
+ $('dbState').textContent='Device storage unavailable. Do not rely on this browser to save tests.';
+ $('network').textContent='Storage error';toast('Check storage before starting a test.')
+}
+function sameSaved(a,b){return !!a?.blob?.size&&a.blob.size===b.blob.size&&JSON.stringify(a.m)===JSON.stringify(b.m)&&JSON.stringify(a.fields)===JSON.stringify(b.fields)}
+function saveError(message){return Object.assign(Error(message),{told:true})}
+async function verifiedPut(row,retry=false){
+ const s=row.m.route;
+ if(s){
+  if(!routeMatches(row,s))throw Error('Run changed');
+  if(pref(routeKey)!==routeRaw)throw saveError('The run changed in another window. Close the other window, reopen SandPatch and open the unsaved test.');
+  if(values(row.m).depth){
+   const plan=routeStore.plans.find(p=>p.id===s.id),live=plan&&routeOrder(plan,s.station).find(x=>x.key===s.key);
+   if(!live||!routeMatches(row,live))throw saveError('The lanes changed, so this position no longer exists. Restore the layout to save it.');
+   if(records.some(r=>r.id!==row.id&&r.id!==recordId&&r.m.route?.id===s.id&&r.m.route.key===s.key&&!r.m.sample&&routeMatches(r,s)&&values(r.m).depth))throw saveError(s.position+' already has a saved result. Delete or move that test first.');
+  }
+  if(row.id!==recordId&&values(row.m).depth){
+   // A withheld test may hold the first ID for this position. Keep it and use another.
+   const base='SP-'+s.id+'-'+s.key;row.id=base;
+   for(let n=2;;n++){
+    const old=await storeData('get',row.id);
+    if(retry&&sameSaved(old,row)){row.time=old.time;return}
+    if(!old||routeMatches(old,s)&&values(old.m).depth)break;
+    row.id=base+'-R'+n
+   }
+   await storeData('add',row)
+  }else await storeData('put',row)
+ }else await storeData('put',row);
+ const copy=await storeData('get',row.id);
+ if(!copy?.blob?.size||copy.blob.size!==row.blob.size||copy.time!==row.time||JSON.stringify(copy.m)!==JSON.stringify(row.m)||JSON.stringify(copy.fields)!==JSON.stringify(row.fields))throw Error('Read-back failed')
+}
+function connectionLabel(){
+ if(typeof fieldStatus==='function')fieldStatus();
+ $('network').textContent=offlineReady?(navigator.onLine?'Offline ready':'Offline mode'):(navigator.onLine?'Device storage':'Offline · keep open');
+ if($('prepareOffline')&&offlineReady)$('prepareOffline').textContent='Recheck offline files';
+ if($('offlineStatus'))$('offlineStatus').textContent=offlineReady?'Offline files verified. Recheck before leaving coverage.':'Offline reopening unverified. Keep this page open.';
+}
+// Install the offline copy without being asked. A new version waits until the
+// start screen is showing, so an update never interrupts a test.
+let updateReady=null;
+function applyUpdate(){
+ if(updateReady&&m?.welcome&&!busy&&!captureSession&&!$('modal').open&&!$('outcome').open){const w=updateReady;updateReady=null;w.postMessage('activate')}
+}
+async function autoOffline(){
+ const sw=navigator.serviceWorker;if(!sw)return;
+ let controlled=!!sw.controller;
+ sw.addEventListener('controllerchange',()=>{if(controlled)location.reload();controlled=true});
+ try{
+  const reg=await sw.register('./sw.js',{updateViaCache:'none'});
+  const waiting=()=>{if(reg.waiting&&sw.controller){updateReady=reg.waiting;applyUpdate()}};
+  waiting();
+  reg.addEventListener('updatefound',()=>reg.installing?.addEventListener('statechange',waiting));
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&navigator.onLine)reg.update().catch(()=>{})});
+  await sw.ready;await new Promise(r=>setTimeout(r,300));await checkOffline()
+ }catch{connectionLabel()}
+}
+async function checkOffline(){
+ const sw=navigator.serviceWorker?.controller;
+ offlineReady=false;
+ if(sw)try{
+ offlineReady=await new Promise(resolve=>{
+ const channel=new MessageChannel(),timer=setTimeout(()=>resolve(false),3000);
+ channel.port1.onmessage=e=>{clearTimeout(timer);resolve(e.data===true);channel.port1.close()};
+ sw.postMessage('check',[channel.port2])
+ })
+ }catch{}
+ connectionLabel()
+}
+async function prepareOffline(){
+ const b=$('prepareOffline');b.disabled=true;b.textContent='Checking files…';
+ try{
+  if(!navigator.serviceWorker)throw Error();
+  if(navigator.serviceWorker.controller){if(navigator.onLine)navigator.serviceWorker.getRegistration().then(r=>r?.update()).catch(()=>{});await checkOffline();if(offlineReady)return}
+  const reg=await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});
+  if(!reg.active||!navigator.serviceWorker.controller)await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error()),18000))]);
+  if(!navigator.serviceWorker.controller)await new Promise(resolve=>{navigator.serviceWorker.addEventListener('controllerchange',resolve,{once:true});setTimeout(resolve,2000)});
+  await checkOffline();
+  if(!offlineReady)throw Error();
+  b.textContent='Recheck offline files'
+ }catch{b.textContent='Retry offline setup';if($('offlineStatus'))$('offlineStatus').textContent='Setup unconfirmed. Keep this page open and retry when connected.'}
+ finally{b.disabled=false}
+}
+window.addEventListener('online',checkOffline);window.addEventListener('offline',checkOffline);
+navigator.serviceWorker?.addEventListener('controllerchange',checkOffline);
+async function packBackup(list,profiles,plans=[]){
+ const photos=[],items=[];
+ for(const {blob,...row} of list){
+ const bytes=new Uint8Array(await blob.arrayBuffer());
+ items.push({row,type:blob.type,size:bytes.length,crc:crc32(bytes)});photos.push(blob)
+ }
+ const meta=utf.encode(JSON.stringify({items,profiles,plans})),head=new DataView(new ArrayBuffer(12));
+ head.setUint32(0,0x53504234);head.setUint32(4,meta.length);head.setUint32(8,crc32(meta));
+ return new Blob([head.buffer,meta,...photos],{type:'application/octet-stream'})
+}
+async function unpackBackup(file){
+ const head=new DataView(await file.slice(0,12).arrayBuffer()),length=head.getUint32(4);
+ if(head.getUint32(0)!==0x53504234||length>file.size-12)throw Error();
+ let pos=12+length;
+ const meta=new Uint8Array(await file.slice(12,pos).arrayBuffer());
+ if(crc32(meta)!==head.getUint32(8))throw Error();
+ const {items,profiles,plans=[]}=JSON.parse(new TextDecoder().decode(meta));
+ const rows=[];
+ for(const t of [...profiles.list,...(profiles.history||[])])if(checkTool(t,[])||typeof t.id!=='string'||!Number.isInteger(t.rev))throw Error();
+ for(const {row,type,size,crc} of items){
+ if(!/^SP-[A-Z0-9-]+$/i.test(row.id)||!Number.isSafeInteger(size)||size<=0||!row.fields||!row.m||row.m.sample||!Number.isFinite(row.m.vol)||!Number.isInteger(row.m.lanes)||row.m.lanes<1||row.m.lanes>6)throw Error();
+ if(!/^image\/(png|jpeg|jpg|webp|avif|gif|heic|heif|bmp)$/i.test(type||'image/jpeg'))throw Error();
+ const blob=file.slice(pos,pos+size,type||'image/jpeg');pos+=size;
+ if(blob.size!==size||crc32(new Uint8Array(await blob.arrayBuffer()))!==crc)throw Error();
+ if(row.m.burst?.rows?.some(r=>typeof r.preview!=='string'||!/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(r.preview)))throw Error();
+ if(!Array.isArray(row.m.axes)||row.m.axes.length!==4||!Array.isArray(row.m.manual)||row.m.manual.length!==4||Object.values(row.fields).some(v=>typeof v!=='string'))throw Error();
+ dataRow(row);rows.push({...row,blob})
+ }
+ if(pos!==file.size||new Set(rows.map(r=>r.id)).size!==rows.length)throw Error();
+ return {rows,profiles,plans}
+}
+async function backup(){
+ const b=$('backupNow');b.disabled=true;b.textContent='Preparing backup…';
+ try{
+ const all=await storeData('getAll');
+ const file=await packBackup(all.filter(r=>!r.m.sample),toolsDB,routeStore.plans);
+ const count=all.filter(r=>!r.m.sample).length,at=Date.now();
+ offerFile(file,'.spbackup','Backup ready',count+' tests with photos. Send it to yourself or save it to Files, then keep a copy off this phone.',()=>{persist(backupKey,String(at));syncExcel()})
+ }catch{if($('backupMsg'))$('backupMsg').textContent='Backup failed. Check available storage and retry.'}
+ finally{b.disabled=false;b.textContent='Save backup'}
+}
+async function restore(file){
+ if(!file)return;
+ modal('Check backup','<p>Checking every photo and test before importing…</p>');
+ try{
+ const {rows,profiles,plans}=await unpackBackup(file),existing=await storeData('getAll'),newRuns=routeImports(plans);
+ const ids=new Set(existing.map(r=>r.id)),fresh=rows.filter(r=>!ids.has(r.id));
+ const empty=!pref(kitKey),newTools=profiles.list.filter(d=>!toolsDB.list.some(x=>x.id===d.id||x.name.toLowerCase()===d.name.toLowerCase()));
+ if(!profiles.list.some(d=>d.id===profiles.active))throw Error();
+ // A spreader that clashes with one on this phone must not block the tests.
+ if(!empty)for(let i=newTools.length;i--;){
+  let d=newTools[i];const others=[...toolsDB.list,...newTools.filter(t=>t!==d)];
+  if(checkTool(d,others))d={...d,mark:'',name:d.name+' (backup)'};
+  if(checkTool(d,others))newTools.splice(i,1);else newTools[i]=d
+ }
+ if($('mt').textContent!=='Check backup'||!$('modal').open)return;
+ confirmM('Restore backup?',fresh.length+' new tests, '+newRuns.length+' road runs and '+(empty?profiles.list:newTools).length+' spreaders. '+(rows.length-fresh.length)+' existing tests skipped. Existing records stay unchanged.','Restore',async()=>{
+ try{
+ const tx=fresh.length&&await storeTx('tests','readwrite');
+ if(tx)await new Promise((resolve,reject)=>{
+ tx.oncomplete=resolve;tx.onerror=tx.onabort=reject;
+ for(const r of fresh)tx.objectStore('tests').add(r)
+ });
+ if(newRuns.length)routeWrite({...routeStore,plans:[...routeStore.plans,...newRuns]});
+ await refreshBook();
+ if(!fresh.every(r=>records.some(t=>t.id===r.id&&t.blob.size===r.blob.size)))throw Error();
+ persistKit(empty?profiles:{...toolsDB,list:[...toolsDB.list,...newTools],history:[...(toolsDB.history||[]),...(profiles.history||[]).filter(t=>newTools.some(d=>d.id===t.id))]});
+ drawTools();stationUpdate();if(!$('log').hidden)renderLog();toast('Restored '+fresh.length+' tests. Existing tests preserved.')
+ }catch{toast('Restore incomplete. Check the register and available storage.')}
+ })
+ }catch{modal('Backup could not be verified','<p>No records imported. Select an intact SandPatch backup from this app.</p>')}
+}
+// Sharing on iPhone needs its own tap, after the file has been made.
+const backupKey='sandpatch.backup.at';
+function offerFile(file,ending,title,note,done){
+ const name='SandPatch-TEST-'+now().replace(/:/g,'-')+ending;
+ let payload=null;
+ try{const p={files:[new File([file],name,{type:file.type||'application/octet-stream'})]};if(navigator.share&&navigator.canShare?.(p))payload=p}catch{}
+ modal(title,'<p>'+esc(note)+'</p><p class="toolNote">'+esc(name)+' · '+jobAmount(file.size)+'</p><div class="runBox">'+(payload?'<button class="btn primary full" id="fileShare">Share or save to Files</button>':'')+'<button class="btn full'+(payload?'':' primary')+'" id="fileSave">Download</button></div><p id="fileMsg" role="status"></p>');
+ if(payload)on('fileShare',async()=>{
+  try{await navigator.share(payload);$('fileMsg').textContent='Done. Check the file arrived.';done?.()}
+  catch(e){if(e.name!=='AbortError')$('fileMsg').textContent='Sharing is unavailable. Use Download.'}
+ });
+ on('fileSave',()=>{
+  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=name;document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),120000);$('fileMsg').textContent='Check Downloads for the file.';done?.()
+ })
+}
+function unbackedCount(){const at=+pref(backupKey)||0;return records.filter(r=>!r.m.sample&&r.time>at).length}
+let storageAsked=false;
+function protectStorage(){if(storageAsked)return;storageAsked=true;navigator.storage?.persist?.().catch(()=>{})}
+const isPhoneApp=()=>navigator.standalone===true||!!window.matchMedia?.('(display-mode: standalone)').matches;
+const isApple=()=>/iPhone|iPad|iPod/.test(navigator.userAgent||'')||/Mac/.test(navigator.userAgent||'')&&navigator.maxTouchPoints>1;
+function installHelp(){
+ modal('Add to Home Screen','<ol class="steps"><li>Tap the <b>Share</b> button in Safari.</li><li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open SandPatch from the new icon once while you have signal.</li></ol><p>Always use the icon after that. Safari and the icon keep <b>separate</b> records.'+(records.some(r=>!r.m.sample)?' You have tests saved here in Safari. Save a backup first, then restore it in the icon version.':'')+'</p><div class="actions"><button class="btn dark full" id="installDone">Done</button></div>');
+ on('installDone',closeM)
+}
+function fieldStatus(){
+ const box=$('fieldStatus');if(!box||typeof records==='undefined')return;
+ const n=unbackedCount(),items=[];
+ if(isApple()&&!isPhoneApp())items.push(['install','Add to Home Screen first','warn']);
+ items.push(['offline',offlineReady?'Works with no signal':'Not ready for no signal',offlineReady?'good':'warn']);
+ if(n)items.push(['backup',n+' test'+(n===1?'':'s')+' not backed up',n>=20?'warn':'']);
+ box.innerHTML=items.map(([k,text,kind])=>'<button data-state="'+k+'" class="'+kind+'">'+esc(text)+'</button>').join('');
+ box.querySelectorAll('button').forEach(b=>b.onclick=b.dataset.state==='install'?installHelp:storageMenu)
+}
+function storageMenu(){
+ modal('Device & backups','<h3>Offline access</h3><p id="offlineStatus"></p><button id="prepareOffline" class="btn full">'+(offlineReady?'Recheck offline files':'Prepare for offline use')+'</button><h3>Protect your records</h3><p>Tests, photos, road runs and profiles stay in this browser. Clearing site data or losing this device can remove them. Back up after each shift and keep a copy elsewhere.</p><div class="actions"><button class="btn dark" id="backupNow">Save backup</button><button class="btn" id="restoreNow">Restore backup</button></div><p id="backupMsg" role="status">Backups include location and photos. Only restore your own files.</p><p class="toolNote">Excel includes every saved test. Download a fresh copy after changes. Use Export job for Excel and photos together. Keep a separate backup to restore the app.</p>');
+ on('prepareOffline',prepareOffline);on('backupNow',backup);on('restoreNow',()=>$('restoreFile').click());checkOffline()
+}
+$('restoreFile').onchange=()=>{const f=$('restoreFile').files[0];$('restoreFile').value='';restore(f)};
+on('backups',storageMenu);on('storage',storageMenu);on('how',openFrame);
+on('simulate',demoMenu);on('bringExample',example);
+on('begin',openScanner);on('rulerStart',rulerTest);on('choose',()=>$('file').click());
+on('goHome',()=>{if(!busy)replace(homeScreen)});
+checkOffline();autoOffline();
+homeScreen();
+window.addEventListener('pagehide',draftSave);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)draftSave()});
+
+storeData('getAll').then(rows=>{records=rows.sort((a,b)=>b.time-a.time);stationUpdate();syncExcel();return draftRecover()}).catch(storageFailure);

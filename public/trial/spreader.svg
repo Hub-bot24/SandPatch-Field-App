@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 190 198">
+<defs>
+<linearGradient id="pad"><stop stop-color="#27343c"/><stop offset=".3" stop-color="#465560"/><stop offset=".75" stop-color="#18272f"/><stop offset="1" stop-color="#0d1a21"/></linearGradient>
+<linearGradient id="steel"><stop stop-color="#3d5561"/><stop offset=".23" stop-color="#b9c6ca"/><stop offset=".57" stop-color="#4d6872"/><stop offset=".85" stop-color="#1e313c"/><stop offset="1" stop-color="#9eb1b9"/></linearGradient>
+<linearGradient id="plate" x2="1" y2=".3"><stop stop-color="#6c8998"/><stop offset=".32" stop-color="#e0ecee"/><stop offset=".56" stop-color="#a4b9c3"/><stop offset=".88" stop-color="#627e8a"/><stop offset="1" stop-color="#c1d3d6"/></linearGradient>
+<linearGradient id="tube"><stop stop-color="#0c4846"/><stop offset=".15" stop-color="#218886"/><stop offset=".29" stop-color="#55b8ae"/><stop offset=".36" stop-color="#359992"/><stop offset=".61" stop-color="#156566"/><stop offset=".88" stop-color="#083435"/><stop offset=".98" stop-color="#116061"/><stop offset="1" stop-color="#5da19f"/></linearGradient>
+<linearGradient id="hole" x2="0" y2="1"><stop stop-color="#0d1e26"/><stop offset="1" stop-color="#34535a"/></linearGradient>
+</defs>
+<ellipse cx="96" cy="156" rx="84" ry="37" fill="#041a2c" opacity=".14"/>
+<path fill="url(#pad)" d="M15 147h160v9a80 35 0 0 1-160 0Z"/>
+<path fill="url(#steel)" d="M15 138h160v10a80 35 0 0 1-160 0Z"/>
+<ellipse cx="95" cy="138" rx="80" ry="35" fill="url(#plate)" stroke="#b0c3cb"/>
+<g fill="none" stroke="#405866" opacity=".3" stroke-width=".6"><ellipse cx="95" cy="138" rx="77" ry="33"/><ellipse cx="95" cy="138" rx="74" ry="32"/><ellipse cx="95" cy="138" rx="70" ry="30"/></g>
+<ellipse cx="99" cy="137" rx="46" ry="20" fill="#203942" opacity=".4"/>
+<path fill="url(#tube)" d="M57 25h76v111a38 17 0 0 1-76 0Z"/>
+<ellipse cx="95" cy="25" rx="38" ry="17" fill="url(#plate)" stroke="#d0dfe3"/>
+<ellipse cx="95" cy="25" rx="33.4" ry="14" fill="url(#hole)"/>
+<path d="M58 132a37 17 0 0 0 74 0M58 135a37 17 0 0 0 74 0" stroke="#96ded3" opacity=".45" fill="none"/>
+</svg>
