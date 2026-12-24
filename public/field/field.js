@@ -168,7 +168,8 @@ function nextPatch(){
  modal('Next patch','<p>'+esc($('road').value||'Road unspecified')+' · CH '+esc($('chain').value||'—')+' m</p><label>Choose a position<select id="nextPos">'+buttons.map(b=>'<option value="'+esc(b.dataset.position)+'">'+esc(b.dataset.position)+(b.dataset.result?' · recorded':'')+'</option>').join('')+'</select></label><div class="actions"><button id="nextShot" class="btn primary">'+icon('camera')+'Photo and ruler</button><button class="btn" id="nextFile">Import</button><button class="btn" id="newCH">Change chainage</button></div>');
  if(next)$('nextPos').value=next.dataset.position;
  function start(id){pendingPosition=$('nextPos').value;closeM();if(id==='camera')openScanner();else $(id).click()}
- on('nextShot',()=>start('camera'));on('nextFile',()=>start('file'));on('newCH',()=>{closeM();$('chain').focus();$('chain').select()})
+ on('nextShot',()=>start('camera'));on('nextFile',()=>start('file'));// The new chainage is for the next patch, never for the one just saved.
+ on('newCH',()=>{closeM();replace(()=>{roadMemory=null;homeScreen();$('chain').focus();$('chain').select()})})
 }
 on('job',()=>{$('roadPanel').scrollIntoView({behavior:'smooth',block:'start'});if(!$('road').value)$('road').focus({preventScroll:true})});
 async function saveRecord(){
