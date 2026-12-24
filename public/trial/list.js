@@ -129,8 +129,8 @@ function listPages(rows){
  }
  return pages
 }
-function listPage(form,page,head,skips){
- let xml=form.xml;const rows=page.rows.map(x=>x[1]),one=a=>[...new Set(a.map(x=>String(x??'').trim()).filter(Boolean))];
+function listPage(form,page,head,skips,flags=[]){
+ let xml=form.xml;const rows=page.rows.map(x=>x[1]),lanes=flags.filter(f=>rows.some(r=>f.ids.has(r.id))),one=a=>[...new Set(a.map(x=>String(x??'').trim()).filter(Boolean))];
  const put=(ref,v)=>{if(v!==''&&v!=null)xml=listSet(xml,ref,v)};
  const stones=one(rows.map(r=>listStone(r.fields.stone))),number=v=>v!==''&&Number.isFinite(+v)?+v:v;
  const lot=one(rows.map(r=>r.fields.lot)).map(x=>/^lot/i.test(x)?x:'Lot '+x);
@@ -169,6 +169,7 @@ function listPage(form,page,head,skips){
  const unproven=rows.filter(r=>r.m.frame?.spreader&&!values(r.m).hand).length;
  if(unproven)notes.push((unproven===rows.length?'All':unproven+' of '+rows.length)+' readings on this page are from the spreader photo, not yet proven against a ruler.');
  if(form.first.AM)notes.push('Allowances in L/m2 from '+guideTable[head.guide]+(head.proposed?', '+head.proposed+' mm proposed':'')+'.',...told);
+ if(form.first.AM&&lanes.length)notes.push('Consider a variable spray rate. The allowance differs by 0.3 L/m2 or more across the lane at: '+lanes.map(x=>(x.stop.chain===''?'Stop '+(x.stop.station+1):'CH '+x.stop.chain)+' '+x.place+(x.sure?'':' (borderline)')).join('; ')+'.');
  if(skips.length)notes.push('Not tested: '+skips.map(s=>[s.stop_no?'Stop '+s.stop_no:'CH '+s.chain,s.position].join(' ')+' ('+s.reason+')').join('; '));
  const text=notes.join('\n');
  if(text){
@@ -178,7 +179,7 @@ function listPage(form,page,head,skips){
  return xml
 }
 function fillForm(form,rows,head,skips=[]){
- const parts={...form.parts},text=k=>new TextDecoder().decode(parts[k]),pages=listPages(rows);
+ const parts={...form.parts},text=k=>new TextDecoder().decode(parts[k]),pages=listPages(rows),flags=laneFlags(rows,()=>head);
  // A copy of the notes style that wraps long notes.
  const styles=text('xl/styles.xml'),set=styles.match(/<cellXfs count="(\d+)">([\s\S]*?)<\/cellXfs>/),id=+form.xml.match(listCell('A28'))[1].match(/ s="(\d+)"/)?.[1]||0;
  const base=set[2].match(/<xf [^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g)[id],align=base.match(/<alignment([^>]*)\/>/)?.[1].replace(/ (wrapText|vertical)="[^"]*"/g,'')||'';
@@ -197,7 +198,7 @@ function fillForm(form,rows,head,skips=[]){
  pages.forEach((page,i)=>{
   const last=i===pages.length-1;
   // A shared page break must not hide untested spots, so list them once at the end.
-  let xml=listPage(form,page,head,last?skips:[]).replace(/ topLeftCell="[^"]*"(?=[^>]*workbookViewId)/,'');
+  let xml=listPage(form,page,head,last?skips:[],flags).replace(/ topLeftCell="[^"]*"(?=[^>]*workbookViewId)/,'');
   if(!i){tags.push(form.tag.replace(/ name="[^"]*"/,()=>' name="'+listXML(names[0])+'"'));parts[form.path]=xml}
   else{
    const path=folder+'patches'+(i+1)+'.xml',rid='rIdPatches'+(i+1);

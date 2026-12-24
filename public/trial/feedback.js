@@ -41,7 +41,7 @@ function spreaderFeedback(row){
  const photo=spreaderMean(row.m),v=values(row.m);
  $('outRuler').hidden=!photo||!!v.hand;
  if(!photo)return;
- $('outMessage').textContent+=v.hand?'. '+spreaderGap(photo,v.mean):'. Spreader reading, not yet proven.';
+ $('outMessage').textContent=$('outMessage').textContent.replace(/\.$/,'')+'. '+(v.hand?spreaderGap(photo,v.mean):'Spreader reading, not yet proven.');
  $('outRuler').onclick=()=>{outcome.close();typeDiameters(true,true)}
 }
 // Diameter ends run clockwise from the right side of the photo.
