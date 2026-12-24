@@ -296,7 +296,7 @@ function routeUse(plan){
   store.plans.unshift(plan)
  }
  store.active=plan?.id||'';
- routeWrite(store);closeM();
+ routeWrite(store);closeM();persist(placeKey,'');
  if(!plan){
   for(const k of ['road','chain','direction','lot','project'])$(k).value=''
  }
