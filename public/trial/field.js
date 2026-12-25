@@ -8,7 +8,7 @@ const reasons={
  disagree:['Shots disagree','The three shots gave different sizes. Hold still and retake.'],
  incomplete:['Retake needed','At least one of the three shots failed. Hold still and retake.'],
  skipped:['Not assessed','An earlier shot failed.'],
- shadow:['Shadow on the patch','A shadow crosses the sand edge. Put the whole patch in sun or the whole patch in shade, then retake.'],
+ shadow:['Shadow on the patch','A shadow crosses the sand edge. Shade the whole patch with your body, or move so no shadow falls on it, then retake.'],
  kit:['Targets changed','Use the same targets and keep them visible for all three shots.'],
  volume:['Set volume','Enter a valid sand volume.'],
  example:['Edge obscured','Your hand covers part of the patch. Retake with clear edges and both targets in view.'],
@@ -27,8 +27,8 @@ const reasons={
  tubeAngle:['Tube not clear','The top of the tube could not be read. Hold the phone above the spreader and look straight down the tube.'],
  outline:['Base not clear','The edge of the spreader\'s base could not be read. Wipe any sand off the base, shade the spreader with your body if the sun is on it, and retake.'],
  cut:['Patch runs out of the photo','Lift the phone higher, so that all of the sand is in the photo with road showing around it, and retake.'],
- shape:['Edge not clear','Centre the patch, keep hands, tools and hard shadows off the edge, and retake.'],
- edge:['Check edges','One or more edges could not be verified. Clear obstructions and retake the photo.'],
+ shape:['Edge not clear','Centre the patch and keep hands and tools off the edge, then retake. If a shadow crosses the patch, shade all of it with your body. Or tap a diameter below and type your ruler readings.'],
+ edge:['Check edges','One or more edges could not be read. Clear anything lying on them and retake. If a shadow crosses the patch, shade all of it with your body. Or tap a diameter below and type your ruler readings.'],
  spacing:['Confirm scale','Measure your printed target before a depth is shown.'],
  screened:['Photo result','Experimental result. Check the four axes against independent field readings before QA use.']
 };
@@ -106,7 +106,7 @@ const trimNote=()=>photoTrim.spreader===1?'':format(100*(1-photoTrim.spreader),1
 const spreaderDoubt='Not yet proven. On the two real patches checked so far the spreader read about 2% wide'+(photoTrim.spreader===1?'':', so '+trimNote())+'. Add your four ruler readings to check it.';
 function spreaderGap(photo,ruler){
  const gap=100*(photo/ruler-1);
- return 'The spreader photo read '+format(photo)+' mm across'+(trimNote()?' with '+trimNote():'')+', '+(Math.abs(gap)<.05?'the same as':format(Math.abs(gap))+'% '+(gap>0?'wider':'narrower')+' than')+' the ruler.'
+ return 'The spreader photo read '+format(photo)+' mm across'+(trimNote()?' after the '+format(100*(1-photoTrim.spreader),1)+'% correction':'')+', '+(Math.abs(gap)<.05?'the same as':format(Math.abs(gap))+'% '+(gap>0?'wider':'narrower')+' than')+' the ruler.'
 }
 // How the scale was read from the spreader in this photo.
 function showScale(){

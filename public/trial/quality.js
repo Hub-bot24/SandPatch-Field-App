@@ -221,7 +221,8 @@ function measureSand(rect,N,hole=0,band=null,dim=null){
  });
  // Road that was in hard shadow has lost its grain in the photo, so the test
  // cannot be made there; the contrast tests still apply.
- const shaded=t.radius.map((_,j)=>dimmed[j][0]<.3&&outer[j]<Math.max(edgeLimits.grain,1.6*inner[j]));
+ // Nor where the shadow's own edge crosses: half-lit road is smoothed too.
+ const shaded=t.radius.map((_,j)=>dimmed[j][0]<.3&&dimmed[j][1]<.1&&outer[j]<Math.max(edgeLimits.grain,1.6*inner[j]));
  const poor=t.radius.map((_,j)=>!t.skip[j]&&(shaded[j]||t.split[j]<edgeLimits.split||(t.sand[j]-t.stone[j])/(t.sand[j]+10)<edgeLimits.contrast||Math.abs(off[j])>edgeLimits.bump));
  // Turn the four diameters so the tube's shadow falls half-way between two.
  let turn=0,span=6;
@@ -229,10 +230,20 @@ function measureSand(rect,N,hole=0,band=null,dim=null){
   const x=t.skip.reduce((s,v,j)=>s+(v?Math.cos(angle(j)):0),0),y=t.skip.reduce((s,v,j)=>s+(v?Math.sin(angle(j)):0),0);
   span=3;turn=((Math.atan2(y,x)/(2*Math.PI)*n+n/16)%(n/8)+n/8)%(n/8)
  }
+ // On a small patch that shadow is too wide to fall between two diameters.
+ // The edge under it is then taken from the smooth oval through the rest of
+ // the outline, when no more than a quarter of the way round is hidden.
+ let oval=null;const under=t.skip.filter(Boolean).length;
+ if(under&&under<=n/4){
+  const terms=j=>[1,Math.cos(angle(j)),Math.sin(angle(j)),Math.cos(2*angle(j)),Math.sin(2*angle(j))],M=Array.from({length:5},()=>Array(6).fill(0));let used=0;
+  for(let j=0;j<n;j++){if(t.skip[j]||poor[j])continue;used++;const row=terms(j);for(let a=0;a<5;a++){for(let b=0;b<5;b++)M[a][b]+=row[a]*row[b];M[a][5]+=row[a]*t.radius[j]}}
+  const fit=used>=n/2?solve(M):null;
+  if(fit)oval=j=>terms(j).reduce((sum,v,a)=>sum+v*fit[a],0)
+ }
  const weak=[],axes=[0,1,2,3].map(j=>[0,1].map(k=>{
   // Each end is the average edge over 12 degrees either side.
   let sum=0,bad=0;const mid=Math.round(turn+j*n/8+k*n/2);
-  for(let i=-span;i<=span;i++){const q=(mid+i+n)%n;sum+=t.radius[q];bad+=poor[q]||t.skip[q]}
+  for(let i=-span;i<=span;i++){const q=(mid+i+n)%n;sum+=t.skip[q]&&oval?oval(q):t.radius[q];bad+=poor[q]||t.skip[q]&&!oval}
   if(bad>span/2)weak.push(2*j+k);
   return polar(t.center,sum/(2*span+1),angle(mid))
  }));
@@ -243,12 +254,38 @@ function measureSand(rect,N,hole=0,band=null,dim=null){
   const p=polar(t.center,r,angle(j)),q=polar(t.center,r+4,angle(j)).map(Math.round);
   return Math.min(...p,N-p[0],N-p[1])<8||q[0]>=0&&q[1]>=0&&q[0]<N&&q[1]<N&&rect[4*(q[1]*N+q[0])+3]===0
  });
- return {center:t.center,base,axes,weak,cut,coverage:1-bad/n,spread:rough,edges:[],
+ return {center:t.center,base,axes,weak,cut,coverage:1-bad/n,spread:rough,edges:[],outline:t,
   mixed:levels[Math.floor(n*.1)]<levels[Math.floor(n*.9)]*.72,
   good:rough<=edgeLimits.rough&&bad<=edgeLimits.weakRays&&!cut}
 }
+// Second look at a patch in hard shadow. The first evening-out is set from
+// the whole photo. Now that the sand is roughly traced, the shaded sand and
+// shaded road are brought to the level of the sunlit sand and sunlit road of
+// this patch itself, which holds however the camera darkened the shade.
+function evenShade(rect,before,dim,N,t,inner){
+ const n=t.radius.length,S=[[],[]],R=[[],[]];
+ for(let y=1;y<N;y+=2)for(let x=1;x<N;x+=2){
+  const i=y*N+x;if(rect[4*i+3]!==255)continue;
+  const d=dim[i],side=d>.95?1:d<.05?0:-1;if(side<0)continue;
+  const dx=x-t.center[0],dy=y-t.center[1],r=Math.hypot(dx,dy),e=t.radius[Math.round(((Math.atan2(dy,dx)/(2*Math.PI)+1)%1)*n)%n];
+  if(!(e>0))continue;
+  if(r>inner+10&&r<e*.93)S[side].push(before[i]);else if(r>e*1.08&&r<e*1.45)R[side].push(before[i])
+ }
+ if([S[0],S[1],R[0],R[1]].some(a=>a.length<120))return false;
+ // Sand by its upper part, so that stones showing through it do not count.
+ const upper=a=>{a.sort((p,q)=>p-q);return a[Math.floor(a.length*.7)]},s0=upper(S[0]),s1=upper(S[1]),r0=med(R[0]),r1=med(R[1]);
+ if(!(s1>r1*1.5+1&&s0>r0*1.5&&s0>s1))return false;
+ const gain=(s0-r0)/(s1-r1),lift=r0-gain*r1;
+ if(!(gain>1&&gain<40))return false;
+ for(let i=0;i<N*N;i++){
+  if(rect[4*i+3]!==255||dim[i]<.02)continue;
+  const v=before[i],u=255*Math.pow(clamp(v+dim[i]*(gain*v+lift-v),0,255)/255,1/2.2);
+  rect[4*i]=rect[4*i+1]=rect[4*i+2]=u
+ }
+ return true
+}
 function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
- let frame=inspectFrame(data,w,h),hidden=null,shadeAt=null;
+ const taken=data;let frame=inspectFrame(data,w,h),hidden=null,shadeAt=null;
  // No printed targets in view: use the spreader standing on the patch.
  if(!frame.valid&&!frame.count){
   frame=spreaderFrame(data,w,h,tool);hidden=frame.hidden;delete frame.hidden;
@@ -259,7 +296,7 @@ function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
  if(!frame.valid)return {...detect(data,w,h,null,mode),frame};
  // The spreader view is wider, because no printed frame limits the patch.
  const N=hidden?800:600,rect=new Uint8ClampedArray(N*N*4);
- const dim=shadeAt?new Float32Array(N*N):null;
+ const dim=shadeAt?new Float32Array(N*N):null,before=shadeAt?new Float32Array(N*N):null,light=v=>255*(v/255)**2.2;
  const band=hidden&&frame.shadow!=null?frame.shadow:null,bandX=Math.cos(band),bandY=Math.sin(band),bandHalf=(tool?.tube>0?tool.tube:spreaderDefaults.tube)+6;
  const toPhoto=frame.compact?null:mapping(frameMM,frame.corners);
  const fromPixel=p=>frame.compact?p.map((v,j)=>frame.origin[j]+(v-N/2)*frame.pixelsPerMM/2):toPhoto([170+(p[0]-N/2)/2,170+(p[1]-N/2)/2]);
@@ -270,10 +307,12 @@ function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
   if(hidden&&Math.hypot(x-N/2,y-N/2)<170&&hidden(u,v)||band!==null&&(x-N/2)*bandX+(y-N/2)*bandY>0&&Math.abs((y-N/2)*bandX-(x-N/2)*bandY)<bandHalf){rect[4*i+3]=128;continue}
   if(frame.compact&&frame.points.some(pt=>(u-pt[0])**2+(v-pt[1])**2<(56*frame.pixelsPerMM)**2))continue;
   for(let j=0;j<3;j++)rect[4*i+j]=data[4*k+j];
-  if(dim)dim[i]=shadeAt(u,v);
+  if(dim){dim[i]=shadeAt(u,v);before[i]=(light(taken[4*k])+2*light(taken[4*k+1])+light(taken[4*k+2]))/4}
   rect[4*i+3]=255
  }
- const inner=hidden?Math.round(tool?.pad>0?tool.pad:spreaderDefaults.pad)+8:0,result=measureSand(rect,N,inner,band,dim);
+ const inner=hidden?Math.round(tool?.pad>0?tool.pad:spreaderDefaults.pad)+8:0,first=measureSand(rect,N,inner,band,dim);
+ const result=dim&&first.outline&&evenShade(rect,before,dim,N,first.outline,inner)?measureSand(rect,N,inner,band,dim):first;
+ delete result.outline;delete first.outline;
  if(result.base<75||result.base>N/2-23)result.good=false;
  result.axes.flat().forEach((p,i)=>{
   if(Math.min(...p,N-p[0],N-p[1])<18&&!result.weak.includes(i))result.weak.push(i)

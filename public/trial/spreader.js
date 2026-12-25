@@ -15,7 +15,7 @@
 //     light. In the stored photo values, blur moves a half-way edge towards
 //     the dark side, which makes the base read small and the sand read big.
 const spreaderDefaults={pad:75.1,disc:75.1,base:8.4,height:74,tube:34.2};
-const spreaderLimits={view:10,aim:6,rms:.16,refit:.12,support:.45,gap:130,minRadius:45,lens:.601};
+const spreaderLimits={view:10,aim:6,rms:.16,refit:.12,metal:225,support:.45,gap:130,minRadius:45,lens:.601};
 const LINEAR=(()=>{const t=new Float32Array(256);for(let i=0;i<256;i++)t[i]=255*Math.pow(i/255,2.2);return t})();
 function linearGray(data,w,h){
  const g=new Float32Array(w*h);
@@ -168,6 +168,12 @@ function sampler(g,w,h){
 // half-way level. A ray can hold several: the base, a shadow, the sand edge.
 function outlineSteps(at,cx,cy,r0,rays){
  const out=[],from=r0*.55,to=r0*1.6,n=Math.round((to-from)*2),p=new Float32Array(n);
+ // The least step that counts is set for a photo in good light. In a dim
+ // one it comes down with the brightness of the ground around the base.
+ const around=[];
+ for(let j=0;j<rays;j+=4){const t=j*2*Math.PI/rays;for(let k=1.15;k<1.55;k+=.05){const v=at(cx+Math.cos(t)*r0*k,cy+Math.sin(t)*r0*k);if(v===v)around.push(v)}}
+ around.sort((a,b)=>a-b);
+ const least=around.length?clamp(6*around[Math.floor(around.length*.9)]/120,.8,6):6;
  for(let j=0;j<rays;j++){
   const t=j*2*Math.PI/rays,ux=Math.cos(t),uy=Math.sin(t);let bad=false;
   for(let k=0;k<n;k++){
@@ -186,7 +192,7 @@ function outlineSteps(at,cx,cy,r0,rays){
    while(a>k-14&&p[a+1]-p[a-1]>flat)a--;
    while(b<k+14&&p[b+1]-p[b-1]>flat)b++;
    const lo=(p[a]+p[a-1])/2,hi=(p[b]+p[b+1])/2;
-   if(hi-lo<6||hi-lo<.25*(hi+lo))continue;
+   if(hi-lo<least||hi-lo<.25*(hi+lo))continue;
    const mid=(lo+hi)/2;let best=null;
    for(let i=k-7;i<k+7;i++)if(p[i]<mid&&p[i+1]>=mid){const s=i+(mid-p[i])/(p[i+1]-p[i]);if(best===null||Math.abs(s-k)<Math.abs(best-k))best=s}
    if(best===null)continue;
@@ -214,7 +220,14 @@ function fitEllipse(points,cx,cy,r){
 }
 const ellipseOff=(e,x,y)=>{const dx=x-e.cx,dy=y-e.cy;return Math.sqrt(e.P*dx*dx+2*e.Q*dx*dy+e.R*dy*dy)-1};
 function roughOutline(all,cx,cy,r0,rays){
- const clear=all.filter(s=>!s[5]),steps=clear.length>rays*.4?clear:all;
+ // Steps with nothing close outside them first. In deep shade the specks in
+ // the sand show as steps too, so if those give no ring, try every step.
+ const clear=all.filter(s=>!s[5]),a=clear.length>rays*.4?ringOf(clear,cx,cy,r0,rays):null;
+ if(a&&a.rays>=rays*.6)return a;
+ const b=ringOf(all,cx,cy,r0,rays);
+ return a&&(!b||a.rays>=b.rays)?a:b
+}
+function ringOf(steps,cx,cy,r0,rays){
  // Start from the ring most rays agree on, so a shadow cannot pull the fit.
  let best=0,mode=r0;
  for(let r=r0*.7;r<=r0*1.4;r+=r0*.01){const c=steps.filter(s=>Math.abs(s[2]-r)<r0*.05).length;if(c>best){best=c;mode=r}}
@@ -225,6 +238,8 @@ function roughOutline(all,cx,cy,r0,rays){
   e=f;const tol=Math.max(.012,.06/(1+i));
   use=steps.filter(s=>Math.abs(ellipseOff(e,s[0],s[1]))<tol)
  }
+ // How many directions hold a step on the ring.
+ e.rays=new Set(use.map(s=>s[3])).size;
  return e
 }
 // Top of the tube: its outer edge and the edge of its hole are circles about
@@ -234,6 +249,11 @@ function tubeTop(lin,w,h,e,need=22){
  if(x0<2||y0<2||x0+N>w-2||y0+N>h-2)return null;
  const g=new Float32Array(N*N);
  for(let y=0;y<N;y++)for(let x=0;x<N;x++)g[y*N+x]=Math.sqrt(lin[(y0+y)*w+x0+x]/255)*255;
+ // In shade the metal is dim: bring the brightest of the spreader's top up
+ // to what it shows in the open, so the same tests apply.
+ const tops=[];for(let y=0;y<N;y+=2)for(let x=0;x<N;x+=2)if(Math.hypot(x-half,y-half)<R*.8)tops.push(g[y*N+x]);
+ tops.sort((a,b)=>a-b);const level=tops[Math.floor(tops.length*.97)],lift=clamp(spreaderLimits.metal/(level+1),1,8);
+ if(lift>1)for(let i=0;i<g.length;i++)g[i]*=lift;
  const s=blur(g,N,N,1),votes=new Float32Array(N*N),low=Math.round(R*.34),high=Math.round(R*.68),edges=[];
  for(let y=2;y<N-2;y++)for(let x=2;x<N-2;x++){
   if(Math.hypot(x-half,y-half)>R*1.26)continue;
@@ -313,8 +333,15 @@ function spreaderPose(steps,rim,e,w,h,dims,rays,shade=null,lens=null){
   // The base's own shadow lies on the same side as the tube's and can pass
   // for part of the base, so only the half facing the sun is used.
   steps=steps.filter(s=>Math.cos(s[3]*2*Math.PI/rays-shade)<.09)
- }else if(!lens){const clear=steps.filter(s=>!s[5]);if(clear.length>rays*.4)steps=clear}
- let use=steps.filter(s=>Math.abs(ellipseOff(e,s[0],s[1]))<(shade!==null?.1:lens?.06:.03)),rms=9;
+ }
+ const close=from=>from.filter(s=>Math.abs(ellipseOff(e,s[0],s[1]))<(shade!==null?.1:lens?.06:.03));
+ let use=close(steps),rms=9;
+ if(shade===null&&!lens){
+  // Steps with nothing close outside them, unless too few of them lie on
+  // the outline, as in deep shade where specks in the sand show as steps.
+  const clear=steps.filter(s=>!s[5]),near=close(clear);
+  if(clear.length>rays*.4&&near.length>=Math.max(rays*.3,use.length*.6)){steps=clear;use=near}
+ }
  if(use.length<rays*.2)return {issue:'outline'};
  for(let round=0;round<4;round++){
   for(let it=0;it<8;it++){
