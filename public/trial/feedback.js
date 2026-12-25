@@ -42,7 +42,7 @@ function spreaderFeedback(row){
  const photo=spreaderMean(row.m),v=values(row.m);
  $('outRuler').hidden=!photo||!!v.hand;
  if(!photo)return;
- $('outMessage').textContent=$('outMessage').textContent.replace(/\.$/,'')+'. '+(v.hand?spreaderGap(photo,v.mean):'Spreader reading, not yet proven.');
+ $('outMessage').textContent=$('outMessage').textContent.replace(/\.$/,'')+'. '+(v.hand?spreaderGap(photo,v.mean):'Spreader reading, not yet proven'+(trimNote()?', '+trimNote():'')+'.');
  $('outRuler').onclick=()=>{outcome.close();typeDiameters(true,true)}
 }
 // Diameter ends run clockwise from the right side of the photo.
@@ -52,7 +52,7 @@ function failureReason(state){
  const failed=state.burst?.rows.find(x=>!x.ds);
  const gate=failed?.reason||photoGate(state);
  const weak=failed?.weak||state.weak;
- if((gate==='edge'||gate==='shape')&&weak?.length&&weak.length<5)return 'Can\'t see the '+edgeSide(weak[0])+' edge of the sand (D'+(1+Math.floor(weak[0]/2))+'). Clear that side, move your shadow off it and retake.';
+ if((gate==='edge'||gate==='shape')&&weak?.length&&weak.length<5)return 'Can\'t see the '+edgeSide(weak[0])+' edge of the sand (D'+(1+Math.floor(weak[0]/2))+'). Clear anything lying on that side and retake.';
  return (reasons[gate]||reasons.incomplete)[1]
 }
 function retakeFeedback(){

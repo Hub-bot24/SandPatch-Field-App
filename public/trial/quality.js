@@ -237,7 +237,12 @@ function measureSand(rect,N,hole=0,band=null,dim=null){
   return polar(t.center,sum/(2*span+1),angle(mid))
  }));
  const levels=t.sand.slice().sort((a,b)=>a-b),bad=poor.filter(Boolean).length;
- const cut=t.radius.some((r,j)=>{const p=polar(t.center,r,angle(j));return Math.min(...p,N-p[0],N-p[1])<8});
+ // The sand must end inside the photo: not at the side of the view, and not
+ // where the photo itself stops.
+ const cut=t.radius.some((r,j)=>{
+  const p=polar(t.center,r,angle(j)),q=polar(t.center,r+4,angle(j)).map(Math.round);
+  return Math.min(...p,N-p[0],N-p[1])<8||q[0]>=0&&q[1]>=0&&q[0]<N&&q[1]<N&&rect[4*(q[1]*N+q[0])+3]===0
+ });
  return {center:t.center,base,axes,weak,cut,coverage:1-bad/n,spread:rough,edges:[],
   mixed:levels[Math.floor(n*.1)]<levels[Math.floor(n*.9)]*.72,
   good:rough<=edgeLimits.rough&&bad<=edgeLimits.weakRays&&!cut}
@@ -302,25 +307,38 @@ function photoGate(s){
   if(!verdict.ok)return verdict.reason;
  }
  if(!s.frame?.valid)return s.frame?.issue||'count';
- if(!s.ready)return 'shape';
+ if(!s.ready)return s.cut?'cut':'shape';
  if(s.weak.length||s.altered)return 'edge';
  if(!s.spacingChecked)return 'spacing';
  return 'screened'
 }
+// Not geometry. On the two real patches checked against a steel ruler
+// (December 2026) the spreader read about 2% wide, for a reason not yet found,
+// so its diameters are multiplied by this when they are shown or exported.
+// What a photo measured is stored untouched, so this can be changed or set
+// back to 1 and every saved test follows.
+const photoTrim={spreader:.985};
+const spreaderTrim=frame=>frame?.spreader?photoTrim.spreader:1;
 function values(s){
  const hand=manualComplete(s),gate=photoGate(s),T=toMM(s);
  const photo=s.axes.map((pair,i)=>{
   if(!s.frame?.valid||!s.spacingChecked||s.altered||!T||!s.ready||s.weak.some(q=>q>>1===i))return null;
   return dist(T(pair[0]),T(pair[1]))
  });
- const ds=hand?s.manual:s.burst?(gate==='screened'?compareBurst(s.burst.rows,s.vol).diameters:[null,null,null,null]):photo;
+ // Spreader photos carry the ruler-based correction; `plain` is the mean without it.
+ const trim=hand?1:spreaderTrim(s.frame);
+ const ds=hand?s.manual:(s.burst?(gate==='screened'?compareBurst(s.burst.rows,s.vol).diameters:[null,null,null,null]):photo).map(v=>v&&v*trim);
  const mean=(hand||gate==='screened')&&ds.length===4&&ds.every(v=>v>0&&Number.isFinite(v))?ds.reduce((a,b)=>a+b,0)/4:null;
  const depth=mean&&s.vol>0&&s.vol<=1000?4000*s.vol/(Math.PI*mean*mean):null;
- return {ds,mean,depth,gate,hand,photo}
+ return {ds,mean,depth,gate,hand,photo,trim,plain:mean&&mean/trim}
 }
 // What the spreader photo read, even after ruler readings replace it as the result.
 function spreaderMean(s){
  return s.frame?.spreader?values({...s,manual:[null,null,null,null]}).mean:null
+}
+// The same reading before the ruler-based correction.
+function spreaderPlain(s){
+ return s.frame?.spreader?values({...s,manual:[null,null,null,null]}).plain:null
 }
 // A generated engineering fixture with known dimensions. It never enters the register.
 function fixture(kind='sun'){
