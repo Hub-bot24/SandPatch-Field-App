@@ -14,7 +14,13 @@ function burstSample(scan) {
 }
 function compareBurst(rows,volume) {
  const fail=reason=>({ok:false,reason});
- if(rows.length!==3 || rows.some(r=>!r.ds || r.ds.length!==4 || !r.ds.every(d=>Number.isFinite(d)&&d>0)))return fail('incomplete');
+ const sound=r=>r.ds&&r.ds.length===4&&r.ds.every(d=>Number.isFinite(d)&&d>0);
+ if(rows.length!==3)return fail('incomplete');
+ // A series taken with spare frames (`of` 5) needs two frames that pass and
+ // agree; without spares all three must pass.
+ const spare=rows.every(r=>r.of>=5);
+ if(spare)rows=rows.filter(sound);
+ if(rows.length<(spare?2:3)||!rows.every(sound))return fail('incomplete');
  if(rows.some(r=>r.compact!==rows[0].compact))return fail('kit');
  if(!(volume>0&&volume<=1000))return fail('volume');
  const columns=[0,1,2,3].map(i=>rows.map(r=>r.ds[i]));
