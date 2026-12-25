@@ -42,7 +42,7 @@ function bookFor(rows,skips=[]){
   for(const name of ['Test results','Retakes'])sheets[name].push(['Chainage source','chain_source',21]);
   sheets.Retakes.push(['Direction','direction',16])
  }
- if(rows.some(r=>r.spreader_mean_mm))sheets['Capture checks'].splice(4,0,['Spreader photo mean Ø (mm)','spreader_mean_mm',28],['Mean Ø used (mm)','mean_mm',19]);
+ if(rows.some(r=>r.spreader_mean_mm))sheets['Capture checks'].splice(4,0,['Spreader photo mean Ø (mm)','spreader_mean_mm',28],['Before correction (mm)','spreader_uncorrected_mm',25],['Correction','spreader_correction',15],['Mean Ø used (mm)','mean_mm',19]);
  if(rows.some(r=>r.lane_check))sheets['Test results'].push(['Across the lane','lane_check',58]);
  if(rows.some(r=>r.photoFile)){
   for(const name of ['Test results','Retakes'])sheets[name].push(['Photo file','photoFile',55]);

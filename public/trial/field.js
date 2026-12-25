@@ -26,6 +26,7 @@ const reasons={
  noTube:['Tube not clear','The top of the tube could not be seen. Hold the phone above the spreader and look straight down the tube.'],
  tubeAngle:['Tube not clear','The top of the tube could not be read. Hold the phone above the spreader and look straight down the tube.'],
  outline:['Base not clear','The edge of the spreader\'s base could not be read. Wipe any sand off the base, shade the spreader with your body if the sun is on it, and retake.'],
+ cut:['Patch runs out of the photo','Lift the phone higher, so that all of the sand is in the photo with road showing around it, and retake.'],
  shape:['Edge not clear','Centre the patch, keep hands, tools and hard shadows off the edge, and retake.'],
  edge:['Check edges','One or more edges could not be verified. Clear obstructions and retake the photo.'],
  spacing:['Confirm scale','Measure your printed target before a depth is shown.'],
@@ -100,10 +101,12 @@ function inspectAxis(id){
 }
 // Real patches have not yet shown that the spreader reads true, so say so
 // wherever one of its results is shown.
-const spreaderDoubt='Not yet proven. The spreader read about 2 to 3% wide on the one real patch checked so far. Add your four ruler readings to check it.';
+// The correction taken off a spreader reading, in words, or '' when there is none.
+const trimNote=()=>photoTrim.spreader===1?'':format(100*(1-photoTrim.spreader),1)+'% taken off, a correction based on the ruler';
+const spreaderDoubt='Not yet proven. On the two real patches checked so far the spreader read about 2% wide'+(photoTrim.spreader===1?'':', so '+trimNote())+'. Add your four ruler readings to check it.';
 function spreaderGap(photo,ruler){
  const gap=100*(photo/ruler-1);
- return 'The spreader photo read '+format(photo)+' mm across, '+(Math.abs(gap)<.05?'the same as':format(Math.abs(gap))+'% '+(gap>0?'wider':'narrower')+' than')+' the ruler.'
+ return 'The spreader photo read '+format(photo)+' mm across'+(trimNote()?' with '+trimNote():'')+', '+(Math.abs(gap)<.05?'the same as':format(Math.abs(gap))+'% '+(gap>0?'wider':'narrower')+' than')+' the ruler.'
 }
 // How the scale was read from the spreader in this photo.
 function showScale(){

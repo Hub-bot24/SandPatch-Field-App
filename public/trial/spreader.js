@@ -15,7 +15,7 @@
 //     light. In the stored photo values, blur moves a half-way edge towards
 //     the dark side, which makes the base read small and the sand read big.
 const spreaderDefaults={pad:75.1,disc:75.1,base:8.4,height:74,tube:34.2};
-const spreaderLimits={view:10,aim:6,rms:.12,support:.45,gap:130,minRadius:45,lens:.601};
+const spreaderLimits={view:10,aim:6,rms:.16,refit:.12,support:.45,gap:130,minRadius:45,lens:.601};
 const LINEAR=(()=>{const t=new Float32Array(256);for(let i=0;i<256;i++)t[i]=255*Math.pow(i/255,2.2);return t})();
 function linearGray(data,w,h){
  const g=new Float32Array(w*h);
@@ -38,9 +38,8 @@ function relight(data,w,h){
   const m=q*q;red[y*W+x]=r/m;blue[y*W+x]=b/m;gray[y*W+x]=(r+2*g+b)/(4*m)
  }
  // Colour of the light over a small area, so that pixels crushed to black,
- // which have no colour left, do not count.
- const warm=blur(red,W,H,3),cool=blur(blue,W,H,3),c=new Float32Array(n);
- const warmWide=blur(red,W,H,12),coolWide=blur(blue,W,H,12);
+ // which have no colour left, do not count. Black areas take it from wider.
+ const warm=blur(red,W,H,3),cool=blur(blue,W,H,3),warmWide=blur(red,W,H,12),coolWide=blur(blue,W,H,12),c=new Float32Array(n);
  for(let i=0;i<n;i++)c[i]=warm[i]+cool[i]>2?Math.log((cool[i]+.25)/(warm[i]+.25)):Math.log((coolWide[i]+.05)/(warmWide[i]+.05));
  // Two groups by colour.
  const bins=new Float32Array(120),bin=v=>clamp(Math.round((v+1)*40),0,119);
@@ -56,45 +55,72 @@ function relight(data,w,h){
  if(m1-m0<shadeLimits.apart||shaded<n*shadeLimits.share||shaded>n*(1-shadeLimits.share))return null;
  const lo=m0+.3*(m1-m0),hi=m0+.7*(m1-m0),part=new Float32Array(n);
  for(let i=0;i<n;i++){const t=clamp((c[i]-lo)/(hi-lo),0,1);part[i]=t*t*(3-2*t)}
- // The same ground just inside and just outside the shadow's edge.
- const g=blur(gray,W,H,1),pairs=[],at=(x,y)=>part[Math.round(y)*W+Math.round(x)],inside=(x,y)=>x>=1&&y>=1&&x<W-1&&y<H-1;
+ // The half-shadow along the shadow's edge. Colour turns blue only in its
+ // darker part, so the band is taken wider than the colour change shows.
+ const zone=new Uint8Array(n);
+ for(let y=2;y<H-2;y++)for(let x=2;x<W-2;x++){
+  const i=y*W+x;if(part[i]<.35||part[i]>.65)continue;
+  const s=Math.hypot(part[i+2]-part[i-2],part[i+2*W]-part[i-2*W])/4;if(s<.01)continue;
+  const r=Math.round(clamp(2.5/s,3,16));
+  for(let j=Math.max(0,y-r);j<=Math.min(H-1,y+r);j++)for(let k=Math.max(0,x-r);k<=Math.min(W-1,x+r);k++)if((j-y)*(j-y)+(k-x)*(k-x)<=r*r)zone[j*W+k]=1
+ }
+ // The same ground just inside and just outside that band.
+ const g=blur(gray,W,H,1),pairs=[],inside=(x,y)=>x>=1&&y>=1&&x<W-1&&y<H-1,cell=(x,y)=>Math.round(y)*W+Math.round(x);
  for(let y=3;y<H-3;y+=2)for(let x=3;x<W-3;x+=2){
   const i=y*W+x;if(part[i]<.3||part[i]>.7)continue;
   const gx=part[i+2]-part[i-2],gy=part[i+2*W]-part[i-2*W],s=Math.hypot(gx,gy);if(s<.05)continue;
   const ux=gx/s,uy=gy/s;let a=1,b=1;
-  while(a<14&&inside(x+ux*a,y+uy*a)&&at(x+ux*a,y+uy*a)<.97)a++;
-  while(b<14&&inside(x-ux*b,y-uy*b)&&at(x-ux*b,y-uy*b)>.03)b++;
-  a+=2;b+=2;
-  if(a>15||b>15||!inside(x+ux*a,y+uy*a)||!inside(x-ux*b,y-uy*b))continue;
-  if(at(x+ux*a,y+uy*a)<.97||at(x-ux*b,y-uy*b)>.03)continue;
-  pairs.push([g[Math.round(y+uy*a)*W+Math.round(x+ux*a)],g[Math.round(y-uy*b)*W+Math.round(x-ux*b)]])
+  while(a<26&&inside(x+ux*a,y+uy*a)&&zone[cell(x+ux*a,y+uy*a)])a++;
+  while(b<26&&inside(x-ux*b,y-uy*b)&&zone[cell(x-ux*b,y-uy*b)])b++;
+  a++;b++;
+  if(a>26||b>26||!inside(x+ux*a,y+uy*a)||!inside(x-ux*b,y-uy*b))continue;
+  if(part[cell(x+ux*a,y+uy*a)]<.97||part[cell(x-ux*b,y-uy*b)]>.03)continue;
+  pairs.push([g[cell(x+ux*a,y+uy*a)],g[cell(x-ux*b,y-uy*b)]])
  }
  if(pairs.length<shadeLimits.pairs)return null;
- // Pale and dark ground each give one point; the line through them maps shade
- // to sun. With one kind of ground only, a plain gain.
+ // Dark ground (road) from the pairs. Pale ground (sand) from the palest
+ // hundredth of each side, when the shade holds something that much paler
+ // than its road, as the sun does. The line through the two maps shade to
+ // sun. With one kind of ground only, a plain gain.
  const dark=pairs.map(p=>p[0]).sort((a,b)=>a-b),split=Math.sqrt((dark[Math.floor(dark.length*.1)]+.5)*(dark[Math.floor(dark.length*.9)]+.5));
  const A=pairs.filter(p=>p[0]<split),B=pairs.filter(p=>p[0]>=split);
- let gain,lift=0;
- const one=med(pairs.map(p=>p[1]/(p[0]+.5)));
- if(A.length>pairs.length*.12&&B.length>pairs.length*.12){
-  const a0=med(A.map(p=>p[0])),a1=med(A.map(p=>p[1])),b0=med(B.map(p=>p[0])),b1=med(B.map(p=>p[1]));
-  if(b0>2.5*a0+2&&b1>1.5*a1){gain=(b1-a1)/(b0-a0);lift=a1-gain*a0}
+ let gain,lift=0,ratio=0;
+ const one=med(pairs.map(p=>p[1]/(p[0]+.5))),inShade=[],inSun=[];
+ for(let i=0;i<n;i+=3)if(zone[i])continue;else if(part[i]>.97)inShade.push(g[i]);else if(part[i]<.03)inSun.push(g[i]);
+ const top=v=>{v.sort((a,b)=>a-b);return v[Math.floor(v.length*.99)]};
+ if(A.length>pairs.length*.12&&inShade.length>300&&inSun.length>300){
+  const a0=med(A.map(p=>p[0])),a1=med(A.map(p=>p[1])),b0=top(inShade),b1=top(inSun);
+  if(b0>2.5*a0+2&&b1>1.5*a1&&b1>shadeLimits.gain*b0&&b1<25*b0&&(b0+.5)/(a0+.5)>.7*b1/(a1+.5)){gain=(b1-a1)/(b0-a0);lift=a1-gain*a0;ratio=b1/b0}
  }
- if(gain===undefined)gain=one;
- if(!(gain>shadeLimits.gain))return null;
+ if(gain===undefined&&A.length>pairs.length*.12&&B.length>pairs.length*.12){
+  const a0=med(A.map(p=>p[0])),a1=med(A.map(p=>p[1])),b0=med(B.map(p=>p[0])),b1=med(B.map(p=>p[1]));
+  if(b0>2.5*a0+2&&b1>1.5*a1){gain=(b1-a1)/(b0-a0);lift=a1-gain*a0;ratio=b1/b0}
+ }
+ if(gain===undefined)gain=ratio=one;
+ if(!(gain>shadeLimits.gain)||!(ratio>shadeLimits.gain))return null;
+ // How much of the full correction each place needs. Outside the band it is
+ // all or nothing. Inside it, the colour says what share of the sun still
+ // reaches the ground: sky light is `sky` of full light, less in red than in
+ // blue by the colour difference found above.
+ const sky=1/ratio,tint=Math.exp(m1-m0),skyRed=4*sky/((1+Math.sqrt(tint))**2),skyBlue=skyRed*tint,need=new Float32Array(n);
+ for(let i=0;i<n;i++){
+  if(!zone[i]){need[i]=part[i]>.5?1:0;continue}
+  const k=Math.exp(c[i]-m0),sun=k<=1?1:k>=tint?0:clamp((skyBlue-k*skyRed)/(k*(1-skyRed)-(1-skyBlue)),0,1);
+  need[i]=(1/(sky+(1-sky)*sun)-1)/(ratio-1)
+ }
  const out=new Uint8ClampedArray(data),back=v=>255*Math.pow(clamp(v,0,255)/255,1/2.2);
  for(let y=0;y<h;y++){
   const fy=clamp((y+.5)/q-.5,0,H-1.001),y0=Math.floor(fy),v=fy-y0;
   for(let x=0;x<w;x++){
    const fx=clamp((x+.5)/q-.5,0,W-1.001),x0=Math.floor(fx),u=fx-x0,i=y0*W+x0;
-   const t=(part[i]*(1-u)+part[i+1]*u)*(1-v)+(part[i+W]*(1-u)+part[i+W+1]*u)*v;
+   const t=(need[i]*(1-u)+need[i+1]*u)*(1-v)+(need[i+W]*(1-u)+need[i+W+1]*u)*v;
    if(t<.02)continue;
    const k=4*(y*w+x),was=(LINEAR[data[k]]+2*LINEAR[data[k+1]]+LINEAR[data[k+2]])/4;
    out[k]=out[k+1]=out[k+2]=back(was+t*(gain*was+lift-was))
   }
  }
  // `shadeAt` gives how far a point of the photo was in shade, 0 to 1.
- const shadeAt=(x,y)=>part[clamp(Math.floor(y/q),0,H-1)*W+clamp(Math.floor(x/q),0,W-1)];
+ const shadeAt=(x,y)=>need[clamp(Math.floor(y/q),0,H-1)*W+clamp(Math.floor(x/q),0,W-1)];
  return {data:out,gain,lift,share:shaded/n,pairs:pairs.length,shadeAt}
 }
 // Rough position: vote for centres of circles that are dark inside.
@@ -328,11 +354,13 @@ function spreaderFrame(data,w,h,dims){
  // The tube is read in the photo as taken: evening out the light flattens
  // the little contrast the metal has in shade.
  const raw=linearGray(data,w,h),lit=relight(data,w,h);if(lit)data=lit.data;
- const lin=lit?linearGray(data,w,h):raw,at=sampler(lin,w,h),rays=240;
+ const rays=240;
  // Try each rough position in full and keep the widest outline that passes.
  // Rings inside the base (the tube, its hole, sand lying on the disc) can
  // look like a smaller base, but only the real one has nothing wider.
- let best=null,worst=null;const tried=[];
+ let best=null,worst=null;
+ const search=lin=>{
+ const at=sampler(lin,w,h),tried=[];
  for(const [cx,cy,r0] of spreaderCandidates(lin,w,h)){
   if(tried.some(t=>Math.hypot(t[0]-cx,t[1]-cy)<r0*.12&&Math.abs(t[2]-r0)<r0*.12))continue;
   tried.push([cx,cy,r0]);
@@ -348,7 +376,7 @@ function spreaderFrame(data,w,h,dims){
   const rim=tubeTop(raw,w,h,e,lit?18:22);
   if(!rim){note('noTube');continue}
   const shade=shadowSide(at,e);let pose=spreaderPose(steps,rim,e,w,h,dims,rays,shade);
-  if(shade===null&&!pose.issue&&pose.rms>spreaderLimits.rms){
+  if(shade===null&&!pose.issue&&pose.rms>spreaderLimits.refit){
    // High sun: no band from the tube, but the base still throws a thin
    // shadow on one side. Fit the base and its shadow together.
    for(let j=0;j<8;j++){
@@ -362,6 +390,11 @@ function spreaderFrame(data,w,h,dims){
   if(pose.rms>spreaderLimits.rms||pose.support<spreaderLimits.support||pose.gap>(pose.shaded?230:spreaderLimits.gap)){note('outline',info);continue}
   if(!best||e.major>best.e.major)best={e,pose,info,point}
  }
+ };
+ // With a hard shadow the base is looked for in the evened-out copy first,
+ // then in the photo as taken: each loses the outline in different places.
+ search(lit?linearGray(data,w,h):raw);
+ if(!best&&lit)search(raw);
  if(!best)return worst?worst.out:fail('noSpreader');
  const {pose,info,point}=best;
  // Flat axes on the sand, lined up with the photo.
@@ -397,7 +430,9 @@ function spreaderAim(data,w,h,dims){
   return ' '+['\u2192','\u2198','\u2193','\u2199','\u2190','\u2196','\u2191','\u2197'][(Math.round(a/(Math.PI/4))+8)%8]
  };
  if(f.valid){
-  if(Math.min(w,h)/f.pixelsPerMM<300)return {ready:false,at,text:'Lift the phone higher'};
+  // About 25 cm up is enough for most patches. A patch too wide for the photo
+  // is caught when the sand is traced, and the phone is then asked higher.
+  if(Math.min(w,h)/f.pixelsPerMM<250)return {ready:false,at,text:'Lift the phone higher'};
   if(f.view>spreaderLimits.aim)return {ready:false,at,text:'Move over the tube'+way()};
   return {ready:true,at,text:'Lined up'}
  }
