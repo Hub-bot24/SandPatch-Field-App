@@ -31,30 +31,43 @@ function linearGray(data,w,h){
 const shadeLimits={apart:.5,share:.015,gain:1.6,pairs:40};
 function relight(data,w,h){
  const q=Math.max(1,Math.round(Math.min(w,h)/420)),W=Math.floor(w/q),H=Math.floor(h/q),n=W*H;
- const red=new Float32Array(n),blue=new Float32Array(n),gray=new Float32Array(n);
+ const red=new Float32Array(n),blue=new Float32Array(n),gray=new Float32Array(n),burnt=new Uint8Array(n);
  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
   let r=0,g=0,b=0;
-  for(let j=0;j<q;j++)for(let i=0;i<q;i++){const k=4*((y*q+j)*w+x*q+i);r+=LINEAR[data[k]];g+=LINEAR[data[k+1]];b+=LINEAR[data[k+2]]}
+  for(let j=0;j<q;j++)for(let i=0;i<q;i++){const k=4*((y*q+j)*w+x*q+i);if(Math.max(data[k],data[k+1],data[k+2])>=250)burnt[y*W+x]=1;r+=LINEAR[data[k]];g+=LINEAR[data[k+1]];b+=LINEAR[data[k+2]]}
   const m=q*q;red[y*W+x]=r/m;blue[y*W+x]=b/m;gray[y*W+x]=(r+2*g+b)/(4*m)
  }
  // Colour of the light over a small area, so that pixels crushed to black,
  // which have no colour left, do not count. Black areas take it from wider.
+ // Ground the camera has burnt out to white has lost its colour too: white looks
+ // warm beside sand that kept its blue, and the rest of an evenly lit patch was
+ // taken for shade. Its colour is left out, and it counts as sunlit.
+ const kept=new Float32Array(n);let lost=0;for(let i=0;i<n;i++)if(burnt[i]){red[i]=blue[i]=0;lost++}else kept[i]=1;
+ const near=lost?blur(kept,W,H,3):null,wide=lost?blur(kept,W,H,12):null;
  const warm=blur(red,W,H,3),cool=blur(blue,W,H,3),warmWide=blur(red,W,H,12),coolWide=blur(blue,W,H,12),c=new Float32Array(n);
  for(let i=0;i<n;i++)c[i]=warm[i]+cool[i]>2?Math.log((cool[i]+.25)/(warm[i]+.25)):Math.log((coolWide[i]+.05)/(warmWide[i]+.05));
+ if(lost)for(let i=0;i<n;i++){
+  const a=near[i]>.15?[cool[i],warm[i],near[i],.25]:[coolWide[i],warmWide[i],wide[i],.05];
+  if(burnt[i]||!(a[2]>.02))c[i]=NaN;else if(a[0]+a[1]>2*a[2]||a[3]===.05)c[i]=Math.log((a[0]/a[2]+a[3])/(a[1]/a[2]+a[3]))
+ }
  // Two groups by colour.
  const bins=new Float32Array(120),bin=v=>clamp(Math.round((v+1)*40),0,119);
- for(let i=0;i<n;i++)bins[bin(c[i])]++;
+ let seen=0;for(let i=0;i<n;i++)if(c[i]===c[i]){bins[bin(c[i])]++;seen++}
  let total=0;for(let i=0;i<120;i++)total+=i*bins[i];
  let best=0,cut=0,low=0,sum=0,m0=0,m1=0;
  for(let i=0;i<119;i++){
-  low+=bins[i];sum+=i*bins[i];if(!low||low===n)continue;
-  const a=sum/low,b=(total-sum)/(n-low),v=low*(n-low)*(a-b)*(a-b);
+  low+=bins[i];sum+=i*bins[i];if(!low||low===seen)continue;
+  const a=sum/low,b=(total-sum)/(seen-low),v=low*(seen-low)*(a-b)*(a-b);
   if(v>best){best=v;cut=i;m0=a/40-1;m1=b/40-1}
  }
  let shaded=0;for(let i=cut+1;i<120;i++)shaded+=bins[i];
  if(m1-m0<shadeLimits.apart||shaded<n*shadeLimits.share||shaded>n*(1-shadeLimits.share))return null;
+ if(lost)for(let i=0;i<n;i++)if(c[i]!==c[i])c[i]=m0;
  const lo=m0+.3*(m1-m0),hi=m0+.7*(m1-m0),part=new Float32Array(n);
  for(let i=0;i<n;i++){const t=clamp((c[i]-lo)/(hi-lo),0,1);part[i]=t*t*(3-2*t)}
+ // Beside burnt-out sand, specks and the blue-black base alone are no proof of
+ // a shadow: it has to cover some ground in one piece.
+ if(lost>n*.02){const whole=blur(part,W,H,12);let core=0;for(let i=0;i<n;i++)if(whole[i]>.95)core++;if(core<n*.04)return null}
  // The half-shadow along the shadow's edge. Colour turns blue only in its
  // darker part, so the band is taken wider than the colour change shows.
  const zone=new Uint8Array(n);
@@ -85,15 +98,19 @@ function relight(data,w,h){
  const dark=pairs.map(p=>p[0]).sort((a,b)=>a-b),split=Math.sqrt((dark[Math.floor(dark.length*.1)]+.5)*(dark[Math.floor(dark.length*.9)]+.5));
  const A=pairs.filter(p=>p[0]<split),B=pairs.filter(p=>p[0]>=split);
  let gain,lift=0,ratio=0;
+ // Sunlit sand burnt out to white was brighter than the photo can show. Its
+ // level is then taken from the shaded sand, which sky light keeps at about a
+ // fifth of the sun (4.8 times on the real patches).
+ const bright=(b1,b0)=>lost>n*.02&&b1>240?Math.max(b1,Math.min(4.5*b0,900)):b1;
  const one=med(pairs.map(p=>p[1]/(p[0]+.5))),inShade=[],inSun=[];
  for(let i=0;i<n;i+=3)if(zone[i])continue;else if(part[i]>.97)inShade.push(g[i]);else if(part[i]<.03)inSun.push(g[i]);
  const top=v=>{v.sort((a,b)=>a-b);return v[Math.floor(v.length*.99)]};
  if(A.length>pairs.length*.12&&inShade.length>300&&inSun.length>300){
-  const a0=med(A.map(p=>p[0])),a1=med(A.map(p=>p[1])),b0=top(inShade),b1=top(inSun);
+  const a0=med(A.map(p=>p[0])),a1=med(A.map(p=>p[1])),b0=top(inShade),b1=bright(top(inSun),b0);
   if(b0>2.5*a0+2&&b1>1.5*a1&&b1>shadeLimits.gain*b0&&b1<25*b0&&(b0+.5)/(a0+.5)>.7*b1/(a1+.5)){gain=(b1-a1)/(b0-a0);lift=a1-gain*a0;ratio=b1/b0}
  }
  if(gain===undefined&&A.length>pairs.length*.12&&B.length>pairs.length*.12){
-  const a0=med(A.map(p=>p[0])),a1=med(A.map(p=>p[1])),b0=med(B.map(p=>p[0])),b1=med(B.map(p=>p[1]));
+  const a0=med(A.map(p=>p[0])),a1=med(A.map(p=>p[1])),b0=med(B.map(p=>p[0])),b1=bright(med(B.map(p=>p[1])),b0);
   if(b0>2.5*a0+2&&b1>1.5*a1){gain=(b1-a1)/(b0-a0);lift=a1-gain*a0;ratio=b1/b0}
  }
  if(gain===undefined)gain=ratio=one;
@@ -121,7 +138,7 @@ function relight(data,w,h){
  }
  // `shadeAt` gives how far a point of the photo was in shade, 0 to 1.
  const shadeAt=(x,y)=>need[clamp(Math.floor(y/q),0,H-1)*W+clamp(Math.floor(x/q),0,W-1)];
- return {data:out,gain,lift,share:shaded/n,pairs:pairs.length,shadeAt}
+ return {data:out,gain,lift,share:shaded/n,pairs:pairs.length,shadeAt,burnt:lost>n*.02}
 }
 // Rough position: vote for centres of circles that are dark inside.
 function spreaderCandidates(lin,w,h){
@@ -425,7 +442,9 @@ function spreaderFrame(data,w,h,dims){
  // With a hard shadow the base is looked for in the evened-out copy first,
  // then in the photo as taken: each loses the outline in different places.
  search(lit?linearGray(data,w,h):raw);
- if(!best&&lit)search(raw);
+ // Beside burnt-out sand the evened-out copy can lose the base and keep only
+ // the tube, so both are searched and the widest outline is taken.
+ if(lit&&(!best||lit.burnt))search(raw);
  if(!best)return worst?worst.out:fail('noSpreader');
  const {pose,info,point}=best;
  // Flat axes on the sand, lined up with the photo.
@@ -468,6 +487,6 @@ function spreaderAim(data,w,h,dims){
   return {ready:true,at,text:'Lined up'}
  }
  const text={far:'Move closer',offCentre:'Bring the spreader to the middle',noTube:'Look straight down the tube',tubeAngle:'Look straight down the tube',
-  angle:'Move over the tube'+way(),outline:'Base not clear. Wipe sand off it or shade it'}[f.issue]||'Point at the spreader on the sand';
+  angle:'Move over the tube'+way(),outline:'Base not clear. Wipe sand off it'}[f.issue]||'Point at the spreader on the sand';
  return {ready:false,at,text}
 }

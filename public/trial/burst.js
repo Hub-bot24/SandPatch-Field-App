@@ -10,7 +10,7 @@ function burstSample(scan) {
  const ok = ds?.length === 4 && ds.every(d => Number.isFinite(d) && d>0);
  return { ds:ok?ds:null, compact:!!scan.frame.compact, mixed:scan.mixed,
   reason:!scan.frame.valid?scan.frame.issue:!scan.good?(scan.cut?'cut':scan.glare?'bright':'shape'):!ok?'edge':'ok',
-  weak:scan.weak, residual:scan.frame.residual };
+  weak:scan.weak, residual:scan.frame.residual, ...(scan.burnt?{burnt:scan.burnt}:{}) };
 }
 function compareBurst(rows,volume) {
  const fail=reason=>({ok:false,reason});
@@ -43,7 +43,9 @@ function shadowCorrection(data,w,h){
   const gain=clamp(Math.sqrt(155/Math.max(20,light[i])),.86,1.85);
   const adjusted=gain>1?value+(gain-1)*value*(1-value/255):value*gain;
   const k=adjusted/Math.max(1,value);
-  for(let j=0;j<3;j++)out[4*i+j]=data[4*i+j]*k;
+  // Plain white stays plain white, so the second look knows it was burnt out.
+  const plain=Math.max(data[4*i],data[4*i+1],data[4*i+2])>=253;
+  for(let j=0;j<3;j++)out[4*i+j]=plain?data[4*i+j]:data[4*i+j]*k;
   out[4*i+3]=255
  }
  return out;

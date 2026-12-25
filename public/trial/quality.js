@@ -64,7 +64,7 @@ function squareSides(gray,w,h,target){
 // finds the radius that best divides mostly sand from mostly stone, like
 // judging the average edge by eye. Sand and stone brightness are read near
 // that direction, so uneven light is followed instead of measured.
-function traceSand(rect,N,inner=0,band=null){
+function traceSand(rect,N,inner=0,band=null,white=255,shade=null){
  const RAYS=180,MAX=N/2-4,wrap=j=>(j+RAYS)%RAYS,gray=new Float32Array(N*N);
  // A pixel that is half sand and half stone is half as bright in light, but
  // well over half-way in the stored values, which pushes the edge outwards.
@@ -72,6 +72,21 @@ function traceSand(rect,N,inner=0,band=null){
  // earlier behaviour.
  const linear=edgeLimits.linear,light=v=>linear?255*(v/255)**2.2:v,stored=v=>linear?255*(Math.max(0,v)/255)**(1/2.2):v;
  for(let i=0;i<gray.length;i++)gray[i]=rect[4*i+3]===255?light((rect[4*i]+2*rect[4*i+1]+rect[4*i+2])/4):NaN;
+ // Burnt-out sand was brighter than full white. Counted as `white`, a pixel
+ // half on sand is again half as bright as the sand beside it.
+ // The lens blurs the edge, so a pixel just over half on sand burns out too.
+ // It is lifted only as far as the pixels around it are burnt out as well.
+ if(white>255){
+  const full=Uint8Array.from(gray,v=>v>240?1:v===v?0:2),R=edgeLimits.burnt;
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+   const i=y*N+x;
+   // Shade that evenShade has matched to full white is stretched to `white`.
+   if(full[i]!==1||shade&&shade[i]>.5)continue;
+   let on=0,all=0;
+   for(let v=Math.max(0,y-R);v<=Math.min(N-1,y+R);v++)for(let u=Math.max(0,x-R);u<=Math.min(N-1,x+R);u++){const t=full[v*N+u];if(t<2){all++;on+=t}}
+   gray[i]=255+(white-255)*Math.max(0,2*on/all-1)
+  }
+ }
  let center=[N/2,N/2],guess=null,result=null;
  const core=[],far=[];
  for(let y=0;y<N;y+=2)for(let x=0;x<N;x+=2){
@@ -80,6 +95,11 @@ function traceSand(rect,N,inner=0,band=null){
  }
  if(far.length<200&&inner){far.length=0;for(let y=0;y<N;y+=2)for(let x=0;x<N;x+=2){const v=gray[y*N+x];if(v===v&&Math.hypot(x-N/2,y-N/2)>MAX*.8)far.push(v)}}
  if(core.length<200||far.length<200)return null;
+ if(white>255&&shade){
+  const road=Math.min(120,med(far)),more=(white-255)/(255-road);
+  for(let i=0;i<gray.length;i++)if(shade[i]>.5&&gray[i]>road)gray[i]+=(gray[i]-road)*more;
+  core.length=0;for(let y=0;y<N;y+=2)for(let x=0;x<N;x+=2){const v=gray[y*N+x];if(v===v&&Math.hypot(x-N/2,y-N/2)<Math.max(50,inner+24))core.push(v)}
+ }
  const sand0=med(core),stone0=med(far);
  for(let pass=0;pass<6;pass++){
   const raw=[],ends=[];
@@ -185,7 +205,7 @@ function aboutMiddle(t){
  return out
 }
 // Limits set on simulated seals, then checked on patches they were not set on.
-const edgeLimits={linear:true,split:.45,contrast:.3,grain:.05,rough:.065,bump:.2,dent:.1,weakRays:14};
+const edgeLimits={linear:true,burnt:1,split:.45,contrast:.3,grain:.05,rough:.065,bump:.2,dent:.1,weakRays:14};
 // Average change between points 2 mm apart in a band around the traced edge.
 // Stone is grainy and sand is smooth, even when the sand is in shade.
 function edgeGrain(rect,N,t,from,to){
@@ -218,8 +238,8 @@ function coveredRays(t){
  }
  return t.radius.map((_,j)=>!!off&&!t.skip[j]&&off[j]<-edgeLimits.dent)
 }
-function measureSand(rect,N,hole=0,band=null,dim=null){
- const t=traceSand(rect,N,hole,band),none={center:[N/2,N/2],base:N*.3,good:false,mixed:false,coverage:0,spread:1,cut:false,weak:[0,1,2,3,4,5,6,7],
+function measureSand(rect,N,hole=0,band=null,dim=null,white=255,evened=false){
+ const t=traceSand(rect,N,hole,band,white,evened?dim:null),none={center:[N/2,N/2],base:N*.3,good:false,mixed:false,coverage:0,spread:1,cut:false,weak:[0,1,2,3,4,5,6,7],
   axes:[0,1,2,3].map(j=>[0,1].map(k=>polar([N/2,N/2],N*.3,j*Math.PI/4+k*Math.PI)))};
  if(!t)return none;
  const n=t.radius.length,angle=j=>j*2*Math.PI/n;
@@ -303,7 +323,20 @@ function evenShade(rect,before,dim,N,t,inner){
  }
  return true
 }
-const photoLimits={burnt:.5};
+// White sand may burn out completely, as long as the road beside it has not.
+// Once more than this share of the road is plain white too, the edge reads wide.
+// The real photos made 3 times brighter have up to 10%, made 4 times 13 to 18%.
+const photoLimits={burnt:.12};
+// How bright sand really was, from how much of it the camera burnt out to
+// white (255 is full white). Sand is never one even shade, so the share that is
+// burnt out grows with the exposure. Set on the real photos made 1 to 4 times
+// brighter: six photos of two patches gave nearly the same share each time.
+const burntLevels=[[.5,255],[.73,278],[.85,333],[.905,407],[.947,555],[.985,740]];
+function sandLevel(share){
+ let last=burntLevels[0];if(share<=last[0])return 255;
+ for(const next of burntLevels){if(share<=next[0])return last[1]+(next[1]-last[1])*(share-last[0])/(next[0]-last[0]||1);last=next}
+ return last[1]
+}
 function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
  const taken=data;let frame=inspectFrame(data,w,h),hidden=null,shadeAt=null;
  // No printed targets in view: use the spreader standing on the patch.
@@ -333,21 +366,30 @@ function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
   if(dim){dim[i]=shadeAt(u,v);before[i]=(light(taken[4*k])+2*light(taken[4*k+1])+light(taken[4*k+2]))/4}
   rect[4*i+3]=255
  }
- const inner=hidden?Math.round(tool?.pad>0?tool.pad:spreaderDefaults.pad)+8:0,first=measureSand(rect,N,inner,band,dim);
- const result=dim&&first.outline&&evenShade(rect,before,dim,N,first.outline,inner)?measureSand(rect,N,inner,band,dim):first;
- delete result.outline;delete first.outline;
- if(burnt&&result.base>0){
-  // With most of the sand at full white the edge reads wide (checked on the
-  // real photos made brighter: fine at a third burnt out, up to 3% wide at
-  // three quarters). Such a frame is not measured.
-  let all=0,white=0;const [ox,oy]=result.center,far=.9*result.base;
-  for(let a=0;a<360;a+=2)for(let r=inner+16;r<far;r+=4){
+ const inner=hidden?Math.round(tool?.pad>0?tool.pad:spreaderDefaults.pad)+8:0;
+ // Share of a ring around the middle of the patch, between two distances from
+ // it, that is burnt out to plain white. Shade is left out.
+ const plainWhite=([ox,oy],from,to)=>{
+  let all=0,plain=0;
+  for(let a=0;a<360;a+=2)for(let r=from;r<to;r+=4){
    const x=Math.round(ox+r*Math.cos(a*Math.PI/180)),y=Math.round(oy+r*Math.sin(a*Math.PI/180)),i=y*N+x;
-   if(x<0||y<0||x>=N||y>=N||rect[4*i+3]!==255)continue;
-   all++;white+=burnt[i]
+   if(x<0||y<0||x>=N||y>=N||rect[4*i+3]!==255||dim&&dim[i]>.05)continue;
+   all++;plain+=burnt[i]
   }
-  if(all&&white/all>photoLimits.burnt){result.good=false;result.glare=true}
+  return all>200?plain/all:0
+ },whiteRoad=t=>plainWhite(t.center,1.12*t.base,1.4*t.base);
+ let first=measureSand(rect,N,inner,band,dim),white=255,share=0;
+ if(burnt&&first.base>0){
+  // Share of the sunlit sand that is plain white. The half-way point between
+  // road and sand then lies higher than the photo shows, and an edge set
+  // without that reads up to 3% wide.
+  share=plainWhite(first.center,inner+16,.9*first.base);white=sandLevel(share);
+  if(white>255)first=measureSand(rect,N,inner,band,dim,white)
  }
+ const result=dim&&first.outline&&evenShade(rect,before,dim,N,first.outline,inner)?measureSand(rect,N,inner,band,dim,white,true):first;
+ delete result.outline;delete first.outline;
+ result.burnt=+share.toFixed(3);
+ if(white>255&&whiteRoad(result)>photoLimits.burnt){result.good=false;result.glare=true}
  if(result.base<75||result.base>N/2-23)result.good=false;
  result.axes.flat().forEach((p,i)=>{
   if(Math.min(...p,N-p[0],N-p[1])<18&&!result.weak.includes(i))result.weak.push(i)
