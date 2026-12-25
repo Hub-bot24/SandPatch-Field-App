@@ -62,15 +62,7 @@ function retakeFeedback(){
  launchScanner(false)
  });
  $('outGPS').textContent='No depth recorded';
- // Never a dead end. If the spreader was read the scale is known, so the
- // sand edge can be set by hand on the photo. If not, after a second
- // failure, the ruler readings can be typed.
- ++failedShots;
- if(m.frame?.valid&&m.frame.spreader){
-  $('outMessage').textContent=reason+' Or set the edge yourself on the photo.';
-  $('outSecondary').textContent='Set the edge by hand';
-  $('outSecondary').onclick=()=>{outcome.close();C.scrollIntoView({block:'center'})}
- }else if(failedShots>=2){
+ if(++failedShots>=2){
   $('outSecondary').textContent='Type in 4 tape measurements';
   $('outSecondary').onclick=()=>{outcome.close();$('edit').click()}
  }
