@@ -252,12 +252,10 @@ async function takeSeries(s){
   for(const f of failed)if(rows.length<3){scans.push(f.scan);rows.push(f.row);from.push(f.i)}
   for(let k=last+1;k<frames.length&&rows.length<3;k++){scans.push(null);rows.push({ds:null,reason:'skipped',preview:frames[k].preview,ev:frames[k].ev,of:frames.length});from.push(k)}
   const vol=s.simulation?50:s.tool.vol,result=compareBurst(rows,vol);
-  // Of the frames that failed, show one in which the spreader was read, if
-  // there is one: its sand edge can then be set by hand.
   let pick=-1;
   if(!result.ok){
    // Show a frame that passed if there is one, else one in which the spreader
-   // was read: on either, the sand edge can be set or confirmed by hand.
+   // was read.
    pick=rows.findIndex(r=>r.ds);
    if(pick<0)pick=rows.findIndex((r,k)=>scans[k]?.frame?.valid);
    if(pick<0)pick=rows.findIndex(r=>!r.ds)
@@ -290,7 +288,7 @@ function renderBurst(){
  if(!m.burst)return;
  const verdict=compareBurst(m.burst.rows,m.vol);
  panel.classList.toggle('failed',!verdict.ok);panel.classList.toggle('pendingScale',!m.spacingChecked);
- panel.innerHTML=icon('layers')+'<span>'+esc(m.burst.mode)+' · '+(verdict.ok?m.burst.rows.filter(r=>r.ds).length+' shots agree':values(m).gate==='adjusted'?'Edge set by hand':'Retake required')+'</span><b>Details</b>';
+ panel.innerHTML=icon('layers')+'<span>'+esc(m.burst.mode)+' · '+(verdict.ok?m.burst.rows.filter(r=>r.ds).length+' shots agree':'Retake required')+'</span><b>Details</b>';
  panel.onclick=showBurst;
 }
 on('capture',openScanner);on('another',openScanner);
