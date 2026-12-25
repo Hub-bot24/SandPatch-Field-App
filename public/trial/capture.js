@@ -11,7 +11,7 @@ function disposeCamera(s){
 }
 function endCapture(s=captureSession){
  if(!s)return;
- disposeCamera(s);s.cancelled=true;clearInterval(s.aim);if(!s.locator?.shot)s.locator?.finish();s.worker?.terminate();s.worker=null;s.abort?.();
+ disposeCamera(s);s.cancelled=true;clearInterval(s.aim);if(!s.locator?.shot)s.locator?.finish();s.worker?.terminate();s.worker=null;s.abort?.();s.pool?.forEach(p=>{clearTimeout(p.timer);p.worker.terminate()});s.pool=null;s.live?.good.forEach(g=>{g.canvas.width=0});
  if(captureSession===s){captureSession=null;$('scanner').close()}
 }
 function alive(s){
@@ -96,11 +96,87 @@ function aimGuide(s){
   still=aim.ready&&last&&Math.hypot(aim.at[0]-last[0],aim.at[1]-last[1])<Math.min(w,h)*.02?still+1:0;
   last=aim.ready?aim.at:null;
   $('scanner').classList.toggle('aimed',aim.ready);
-  $('liveMessage').textContent=aim.ready?(s.auto?'Lined up. Hold still…':'Lined up. Hold still and tap'):aim.text;
-  if(aim.ready&&s.auto&&still>=2)return takeSeries(s);
+  // With automatic capture the patch is measured while the phone is lined
+  // up, and the shot finishes itself once the reading is sound. Without
+  // workers to measure in, the earlier way: three shots once it is still.
+  const live=s.auto&&liveLook(s,aim.ready);
+  $('liveMessage').textContent=aim.ready?(live?s.live.hint||'Lined up. Hold still…':s.auto?'Lined up. Hold still…':'Lined up. Hold still and tap'):aim.text;
+  if(aim.ready&&s.auto&&!live&&still>=2)return takeSeries(s);
   // Leave the phone most of the time to draw the camera.
   wait=Math.ceil((performance.now()-began)/100)
  },300)
+}
+// What to do about a full-size frame that could not be measured, in the few
+// words the live view has room for.
+const liveHints={shape:'Edge not clear. Put all of the patch in your shadow, or none of it',edge:'Edge not clear. Put all of the patch in your shadow, or none of it',shadow:'Put all of the patch in your shadow, or none of it',
+ cut:'Lift the phone higher',angle:'Move over the tube',tubeAngle:'Look straight down the tube',noTube:'Look straight down the tube',outline:'Base not clear. Wipe sand off it or shade it',
+ far:'Move closer',offCentre:'Bring the spreader to the middle',noSpreader:'Point at the spreader on the sand'};
+// Measures full-size frames in the background while the phone is lined up.
+// Two frames that pass and agree end the capture at once, so a photo is
+// never taken and then refused. Returns false when this cannot run here.
+function liveLook(s,ready){
+ if(typeof Worker!=='function')return false;
+ if(!s.live)s.live={good:[],hint:'',count:0,began:now()};
+ if(!s.pool)s.pool=[];
+ if(!ready||s.taking||s.video.readyState<2)return true;
+ let slot=s.pool.find(p=>!p.busy);
+ if(!slot&&s.pool.length<2){
+  try{slot={worker:new Worker('scan-worker.js'),busy:false};s.pool.push(slot)}catch{return s.pool.length>0}
+ }
+ if(!slot)return true;
+ let shot;try{shot=snapshotFrame(s,Math.min(s.live.good.length,2))}catch{return true}
+ // A sparse copy of the picture, kept after the frame itself has gone to the
+ // worker: a camera that hands over the same picture twice must not be
+ // taken for two frames that agree.
+ const step=Math.max(4,4*Math.floor(shot.data.length/16000)),mark=new Uint8Array(Math.floor(shot.data.length/step));
+ for(let i=0;i<mark.length;i++)mark[i]=shot.data[i*step+1];
+ const taken=performance.now(),free=()=>{slot.busy=false;clearTimeout(slot.timer)};
+ slot.busy=true;
+ slot.timer=setTimeout(()=>{free();shot.canvas.width=0},22000);
+ slot.worker.onerror=event=>{event.preventDefault();free();shot.canvas.width=0};
+ slot.worker.onmessage=event=>{
+  free();
+  if(s.cancelled||s.taking||s!==captureSession){shot.canvas.width=0;return}
+  const {scan,sample,error}=event.data;
+  if(error||!sample?.ds){
+   shot.canvas.width=0;
+   // One or two unclear ends: say which side of the sand.
+   const sides=(sample?.reason==='shape'||sample?.reason==='edge')&&sample.weak?.length&&sample.weak.length<5&&typeof edgeSide==='function';
+   s.live.hint=error?'':sides?'Can\'t see the '+edgeSide(sample.weak[0])+' edge. Clear it, or shade the whole patch':liveHints[sample.reason]||'';
+   return
+  }
+  s.live.hint='';
+  // Only frames from the last few seconds may confirm each other.
+  s.live.good=s.live.good.filter(g=>{const keep=taken-g.taken<6000;if(!keep)g.canvas.width=0;return keep});
+  const mine={...shot,scan,sample,taken,mark},agree=g=>g.mark.some((v,i)=>v!==mark[i])&&compareBurst([g.sample,sample,sample].map(r=>({...r,of:5})),s.tool.vol).ok,pair=s.live.good.find(agree);
+  // A camera that keeps handing over one and the same picture has stopped.
+  s.live.hint=s.live.good.length&&s.live.good.every(g=>!g.mark.some((v,i)=>v!==mark[i]))?'Camera picture has stopped. Close the camera and open it again':'';
+  s.live.good.push(mine);
+  if(pair)liveFinish(s,pair,mine)
+ };
+ slot.worker.postMessage({w:shot.w,h:shot.h,data:shot.data,tool:s.tool},[shot.data.buffer]);
+ return true
+}
+async function liveFinish(s,a,b){
+ if(s.taking)return;
+ s.taking=true;clearInterval(s.aim);
+ try{
+  $('shutter').disabled=true;$('shutter').hidden=true;
+  $('liveMessage').textContent='Measured';
+  const frozen=$('livePreview');frozen.width=a.w;frozen.height=a.h;frozen.getContext('2d').drawImage(a.canvas,0,0);frozen.hidden=false;s.video.hidden=true;
+  disposeCamera(s);
+  const fix=s.locator?s.locator.take():null;
+  const row=g=>({...g.sample,preview:g.preview,of:5});
+  // The third place of the record is a frame that was not needed.
+  const rows=[row(a),row(b),{ds:null,reason:'skipped',preview:b.preview,of:5,unused:true}];
+  for(const g of s.live.good)if(g!==a)g.canvas.width=0;
+  s.live.good=[];
+  const file=await new Promise(resolve=>a.canvas.toBlob(resolve,'image/jpeg',.92));
+  alive(s);if(!file)throw Error('encode');
+  const audit={mode:'Live check',rows,pick:0,capturedAt:now(),simulation:false};
+  endCapture(s);
+  acceptFile(file,'camera',null,{slot:s.slot,audit,fix,tool:s.tool,scan:a.scan,w:a.w,h:a.h})
+ }catch(e){if(!s.cancelled)cameraError(s,e)}
 }
 function newFrame(s){
  const video=s.video;
