@@ -137,7 +137,7 @@ function snapshotFrame(s,index){
  const thumb=canvasFor(126,92);
  thumb.getContext('2d').drawImage(canvas,0,0,126,92);
  const preview=thumb.toDataURL('image/jpeg',.8);
- const el=$('shot'+(index+1));el.style.backgroundImage='url('+preview+')';el.classList.add('taken');
+ const el=$('shot'+(index+1));if(el){el.style.backgroundImage='url('+preview+')';el.classList.add('taken')}
  return {canvas,data,w,h,preview}
 }
 function samePixels(a,b){
@@ -171,12 +171,21 @@ async function collect(s){
    $('liveMode').textContent='Automatic burst';
   }
  }
- for(let i=0;i<3;i++){
-  alive(s);$('liveMessage').textContent='Hold steady · '+(i+1)+' of 3';
+ // Two spare frames from the camera: three that pass are needed, and one
+ // spoiled by a moving shadow or a shake should not cost a retake.
+ const count=s.simulation?3:5;
+ for(let i=0;i<count;i++){
+  alive(s);$('liveMessage').textContent='Hold steady · '+(i+1)+' of '+count;
   if(!s.simulation){await pause(100);await newFrame(s);alive(s)}
   else await pause(90);
   alive(s);
-  frames.push(snapshotFrame(s,i))
+  let shot=snapshotFrame(s,i);
+  // The camera can hand over the same picture twice. Wait for a new one; only
+  // a camera that stays frozen stops the capture.
+  for(let k=0;k<5&&!s.simulation&&frames.some(f=>samePixels(f.data,shot.data));k++){
+   await pause(120);await newFrame(s);alive(s);shot=snapshotFrame(s,i)
+  }
+  frames.push(shot)
  }
  return frames
 }
@@ -219,29 +228,47 @@ async function takeSeries(s){
   const fix=s.locator?s.locator.take():null;
   $('liveMode').textContent=s.mode;
   $('liveTips').textContent=fix?'Photos taken. Stay at the patch for GPS.' : 'Photos taken. You can lower the phone.';
-  const rows=[],scans=[];
-  for(let i=0;i<3;i++){
-   $('liveMessage').textContent='Checking edges · '+(i+1)+' of 3';
-   $('workFill').style.width=(15+27*i)+'%';
+  // Frames are checked in turn until three have passed. With spare frames a
+  // failed one is set aside; it is shown only if three cannot be found.
+  const rows=[],scans=[],from=[],failed=[];let last=frames.length-1;
+  for(let i=0;i<frames.length&&rows.length<3;i++){
+   last=i;
+   const slot=Math.min(rows.length+failed.length,2);
+   $('liveMessage').textContent='Checking edges · '+(rows.length+1)+' of 3';
+   $('workFill').style.width=(15+27*Math.min(i,2))+'%';
    await pause(15);alive(s);
    const {scan,sample}=await analyseOne(s,frames[i]);alive(s);
    frames[i].data=null;
-   scans.push(scan);rows.push({...sample,ev:frames[i].ev,preview:frames[i].preview});
-   $('shot'+(i+1)).classList.add(sample.ds?'accepted':'rejected');
-   if(!s.simulation&&!sample.ds){
-    for(let k=i+1;k<3;k++)rows.push({ds:null,reason:'skipped',preview:frames[k].preview,ev:frames[k].ev});
-    $('liveMessage').textContent='Retake needed';
-    break
-   }
+   const row={...sample,ev:frames[i].ev,preview:frames[i].preview,of:frames.length};
+   if(sample.ds||frames.length===3){scans.push(scan);rows.push(row);from.push(i);$('shot'+(slot+1)).classList.add(sample.ds?'accepted':'rejected')}
+   else failed.push({scan,row,i});
+   // Stop as soon as enough passes are out of reach: all three without
+   // spare frames, two of the five with them.
+   const left=frames.length-1-i,short=frames.length===3?!sample.ds:rows.length+left<2;
+   if(!s.simulation&&short){last=i;$('liveMessage').textContent='Retake needed';break}
   }
+  // Fewer than three passed: fill the three places with the frames that
+  // failed, then with any that were not checked.
+  for(const f of failed)if(rows.length<3){scans.push(f.scan);rows.push(f.row);from.push(f.i)}
+  for(let k=last+1;k<frames.length&&rows.length<3;k++){scans.push(null);rows.push({ds:null,reason:'skipped',preview:frames[k].preview,ev:frames[k].ev,of:frames.length});from.push(k)}
   const vol=s.simulation?50:s.tool.vol,result=compareBurst(rows,vol);
-  let pick=rows.findIndex(r=>!r.ds);
+  // Of the frames that failed, show one in which the spreader was read, if
+  // there is one: its sand edge can then be set by hand.
+  let pick=-1;
+  if(!result.ok){
+   // Show a frame that passed if there is one, else one in which the spreader
+   // was read: on either, the sand edge can be set or confirmed by hand.
+   pick=rows.findIndex(r=>r.ds);
+   if(pick<0)pick=rows.findIndex((r,k)=>scans[k]?.frame?.valid);
+   if(pick<0)pick=rows.findIndex(r=>!r.ds)
+  }
   if(pick<0){
-   const rate=r=>r.ds.reduce((sum,d,j)=>sum+Math.abs(d-med(rows.map(v=>v.ds[j]))),0);
+   rows.forEach((r,k)=>{if(!r.ds)r.unused=true});const used=rows.filter(r=>r.ds);
+   const rate=r=>r.ds?r.ds.reduce((sum,d,j)=>sum+Math.abs(d-med(used.map(v=>v.ds[j]))),0):Infinity;
    const scores=rows.map(rate);pick=scores.indexOf(Math.min(...scores))
   }
   $('workFill').style.width='100%';$('liveMessage').textContent=result.ok?'Three checks complete':'Review required';
-  const chosen=frames[pick];
+  const chosen=frames[from[pick]];
   for(const f of frames)if(f!==chosen){f.canvas.width=0;f.data=null}
   const file=await new Promise(resolve=>chosen.canvas.toBlob(resolve,'image/jpeg',.92));
   alive(s);if(!file)throw Error('encode');
@@ -253,8 +280,8 @@ async function takeSeries(s){
 function showBurst(){
  const b=m.burst;if(!b)return;
  const checked=compareBurst(b.rows,m.vol),confirmed=m.spacingChecked;
- const table=b.rows.map((r,i)=>'<tr><th>'+(i+1)+(i===b.pick?' *':'')+'</th>'+(!r.ds||!confirmed?'<td colspan="4">'+esc(!r.ds?(reasons[r.reason]?.[0]||'Retake'):'Confirm target size')+'</td>':r.ds.map(d=>'<td>'+format(d)+'</td>').join(''))+'</tr>').join('');
- modal('Three-frame check','<p>'+esc(b.mode)+' · '+(checked.ok?'Consistent readings':'Retake required')+'</p><div class="proofs">'+b.rows.map((r,i)=>'<div><img alt="Frame '+(i+1)+'" src="'+esc(r.preview)+'"><small>'+(Number.isFinite(r.ev)?format(r.ev,2)+' EV':'Frame '+(i+1))+'</small></div>').join('')+'</div><table class="audit"><thead><tr><th>Shot</th><th>D1</th><th>D2</th><th>D3</th><th>D4</th></tr></thead><tbody>'+table+'</tbody></table><p>* Image used for the overlay. Readings are in mm.'+(b.rows.some(r=>r.lightingCheck)?' Mixed light triggered an extra shadow-corrected edge check.':'')+'</p><p>All three shots must pass. The largest difference allowed is '+MAX_AXIS_RANGE_MM+' mm per diameter and '+MAX_DEPTH_RANGE_MM+' mm or '+100*MAX_DEPTH_RANGE+'% in depth. These experimental limits check consistency, not accuracy.</p><button id="returnBurst" class="btn dark full">Done</button>');
+ const table=b.rows.map((r,i)=>'<tr><th>'+(i+1)+(i===b.pick?' *':'')+'</th>'+(!r.ds||!confirmed?'<td colspan="4">'+esc(!r.ds?(checked.ok?'Not used: '+(reasons[r.reason]?.[0]||'failed'):reasons[r.reason]?.[0]||'Retake'):'Confirm target size')+'</td>':r.ds.map(d=>'<td>'+format(d)+'</td>').join(''))+'</tr>').join('');
+ modal('Three-frame check','<p>'+esc(b.mode)+' · '+(checked.ok?'Consistent readings':'Retake required')+'</p><div class="proofs">'+b.rows.map((r,i)=>'<div><img alt="Frame '+(i+1)+'" src="'+esc(r.preview)+'"><small>'+(Number.isFinite(r.ev)?format(r.ev,2)+' EV':'Frame '+(i+1))+'</small></div>').join('')+'</div><table class="audit"><thead><tr><th>Shot</th><th>D1</th><th>D2</th><th>D3</th><th>D4</th></tr></thead><tbody>'+table+'</tbody></table><p>* Image used for the overlay. Readings are in mm.'+(b.rows.some(r=>r.lightingCheck)?' Mixed light triggered an extra shadow-corrected edge check.':'')+'</p><p>'+(b.rows.every(r=>r.of>=5)?'At least two shots must pass and agree.':'All three shots must pass.')+' The largest difference allowed is '+MAX_AXIS_RANGE_MM+' mm per diameter and '+MAX_DEPTH_RANGE_MM+' mm or '+100*MAX_DEPTH_RANGE+'% in depth. These experimental limits check consistency, not accuracy.</p><button id="returnBurst" class="btn dark full">Done</button>');
  on('returnBurst',closeM)
 }
 function renderBurst(){
@@ -263,7 +290,7 @@ function renderBurst(){
  if(!m.burst)return;
  const verdict=compareBurst(m.burst.rows,m.vol);
  panel.classList.toggle('failed',!verdict.ok);panel.classList.toggle('pendingScale',!m.spacingChecked);
- panel.innerHTML=icon('layers')+'<span>'+esc(m.burst.mode)+' · '+(verdict.ok?'3 shots agree':'Retake required')+'</span><b>Details</b>';
+ panel.innerHTML=icon('layers')+'<span>'+esc(m.burst.mode)+' · '+(verdict.ok?m.burst.rows.filter(r=>r.ds).length+' shots agree':values(m).gate==='adjusted'?'Edge set by hand':'Retake required')+'</span><b>Details</b>';
  panel.onclick=showBurst;
 }
 on('capture',openScanner);on('another',openScanner);

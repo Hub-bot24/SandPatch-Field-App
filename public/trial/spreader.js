@@ -382,6 +382,9 @@ function spreaderFrame(data,w,h,dims){
  // the little contrast the metal has in shade.
  const raw=linearGray(data,w,h),lit=relight(data,w,h);if(lit)data=lit.data;
  const rays=240;
+ // If none passes, the reason given is that of the widest one, except that
+ // an outline that was read and only leans too far comes first: the phone
+ // has to move, not the base be wiped.
  // Try each rough position in full and keep the widest outline that passes.
  // Rings inside the base (the tube, its hole, sand lying on the disc) can
  // look like a smaller base, but only the real one has nothing wider.
@@ -396,7 +399,7 @@ function spreaderFrame(data,w,h,dims){
   // Take the steps again about the fitted centre, so the rays are even.
   const size=(first.major+first.minor)/2,steps=outlineSteps(at,first.cx,first.cy,size,rays),e=roughOutline(steps,first.cx,first.cy,size,rays);
   if(!e||e.minor/e.major<.94)continue;
-  const point=[e.cx,e.cy],note=(issue,extra)=>{if(!worst||e.major>worst.size)worst={size:e.major,out:fail(issue,{points:[point],...extra})}};
+  const point=[e.cx,e.cy],note=(issue,extra)=>{const rank=issue==='angle'?1:0;if(!worst||rank>worst.rank||rank===worst.rank&&e.major>worst.size)worst={size:e.major,rank,out:fail(issue,{points:[point],...extra})}};
   if(e.major<spreaderLimits.minRadius*Math.min(1,Math.min(w,h)/1440)){note('far');continue}
   if(Math.min(e.cx,e.cy,w-e.cx,h-e.cy)<e.major*1.3){note('offCentre');continue}
   // In hard shadow the shaded half of the ring is faint, so half a ring will do.
@@ -414,7 +417,8 @@ function spreaderFrame(data,w,h,dims){
   if(pose.issue){note(pose.issue);continue}
   const info={shadow:shade,view:pose.view,rms:pose.rms,support:pose.support,gap:pose.gap,distance:pose.distance,outline:e.major,rim:[rim.x,rim.y]};
   if(pose.view>spreaderLimits.view){note('angle',info);continue}
-  if(pose.rms>spreaderLimits.rms||pose.support<spreaderLimits.support||pose.gap>(pose.shaded?230:spreaderLimits.gap)){note('outline',info);continue}
+  // A poor fit on a leaning view is put down to the lean first.
+  if(pose.rms>spreaderLimits.rms||pose.support<spreaderLimits.support||pose.gap>(pose.shaded?230:spreaderLimits.gap)){note(pose.view>spreaderLimits.aim?'angle':'outline',info);continue}
   if(!best||e.major>best.e.major)best={e,pose,info,point}
  }
  };

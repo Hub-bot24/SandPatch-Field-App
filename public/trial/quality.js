@@ -339,8 +339,17 @@ function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
 function manualComplete(state){
  return state.manual.length===4&&state.manual.every(v=>Number.isFinite(v)&&v>0&&v<10000)
 }
+// The sand edge set by hand on the photo. It needs the spreader read in that
+// photo, which gives the scale, and four diameters of a believable size.
+function edgeByHand(s){
+ if(!s.byHand||!s.frame?.valid||!s.frame.spreader||!s.spacingChecked)return null;
+ const T=toMM(s);if(!T||s.axes?.length!==4)return null;
+ const ds=s.axes.map(pair=>dist(T(pair[0]),T(pair[1])));
+ return ds.every(d=>Number.isFinite(d)&&d>=90&&d<=330)?ds:null
+}
 function photoGate(s){
  if(s.sample&&!s.synthetic)return 'example';
+ if(edgeByHand(s))return 'adjusted';
  if(s.burst){
   const verdict=compareBurst(s.burst.rows,s.vol);
   if(!verdict.ok)return verdict.reason;
@@ -366,8 +375,8 @@ function values(s){
  });
  // Spreader photos carry the ruler-based correction; `plain` is the mean without it.
  const trim=hand?1:spreaderTrim(s.frame);
- const ds=hand?s.manual:(s.burst?(gate==='screened'?compareBurst(s.burst.rows,s.vol).diameters:[null,null,null,null]):photo).map(v=>v&&v*trim);
- const mean=(hand||gate==='screened')&&ds.length===4&&ds.every(v=>v>0&&Number.isFinite(v))?ds.reduce((a,b)=>a+b,0)/4:null;
+ const ds=hand?s.manual:(gate==='adjusted'?edgeByHand(s):s.burst?(gate==='screened'?compareBurst(s.burst.rows,s.vol).diameters:[null,null,null,null]):photo).map(v=>v&&v*trim);
+ const mean=(hand||gate==='screened'||gate==='adjusted')&&ds.length===4&&ds.every(v=>v>0&&Number.isFinite(v))?ds.reduce((a,b)=>a+b,0)/4:null;
  const depth=mean&&s.vol>0&&s.vol<=1000?4000*s.vol/(Math.PI*mean*mean):null;
  return {ds,mean,depth,gate,hand,photo,trim,plain:mean&&mean/trim}
 }

@@ -45,31 +45,35 @@ function paintResult(){
  const {depth,ds,mean,hand,gate}=values(m);
  const clear=!!depth;
  const plain=plainPhoto(m),info=whyNot(m,gate),weak=m.weak||[],nMarks=m.frame?.count||0;
+ // The spreader was read, so the scale is known, but the sand edge was not
+ // read all the way round: the ends can be put on the edge by hand.
+ const set=gate==='adjusted',canSet=!hand&&!clear&&!m.sample&&!!m.frame?.valid&&!!m.frame.spreader;
  $('filename').textContent=m.burst?m.name:m.synthetic?'Simulation · '+(demoLight==='pair'?'Pocket kit':$('lighting').value):m.sample?'Field example':m.name;
  $('try').textContent=m.synthetic?'Field example':'Test a scan';
  $('try').hidden=!m.sample;
- $('status').textContent=m.synthetic?'Simulation':m.sample?'Example only':hand?'Manual':clear?'Experimental':'Depth withheld';
+ $('status').textContent=m.synthetic?'Simulation':m.sample?'Example only':hand?'Manual':set?'Edge by hand':clear?'Experimental':'Depth withheld';
  $('status').classList.toggle('ok',clear&&!m.sample);
  $('mainValue').classList.toggle('blocked',!clear);
- $('depth').textContent=clear?format(depth,2):!m.vol?'Set volume':m.altered?'Guides edited':info[0];
+ $('depth').textContent=clear?format(depth,2):!m.vol?'Set volume':canSet?'Set the edge':m.altered?'Guides edited':info[0];
  $('mmUnit').hidden=!clear;
  $('mean').textContent=mean?format(mean)+' mm':'—';
- const labels=hand?['4 manual readings','Photo kept as record']:plain?['Photo kept','Type 4 readings']:[m.frame?.spreader?(m.frame.valid?'Spreader read':'Spreader not read'):nMarks+' / '+(m.frame?.compact||!nMarks?2:8)+' targets',m.ready?(8-weak.length)+' / 8 edges':'Edges unclear'];
- $('checks').innerHTML=labels.map((s,i)=>'<button data-check="'+i+'" class="'+(hand||(i?m.ready&&!weak.length&&!m.altered:m.frame?.valid)?'good':'bad')+'">'+icon(hand||(i?m.ready&&!weak.length&&!m.altered:m.frame?.valid)?'check':'warn')+s+'</button>').join('');
+ const labels=hand?['4 manual readings','Photo kept as record']:plain?['Photo kept','Type 4 readings']:[m.frame?.spreader?(m.frame.valid?'Spreader read':'Spreader not read'):nMarks+' / '+(m.frame?.compact||!nMarks?2:8)+' targets',set?'Edge set by hand':m.ready?(8-weak.length)+' / 8 edges':'Edges unclear'];
+ $('checks').innerHTML=labels.map((s,i)=>'<button data-check="'+i+'" class="'+(hand||(i?set||m.ready&&!weak.length&&!m.altered:m.frame?.valid)?'good':'bad')+'">'+icon(hand||(i?set||m.ready&&!weak.length&&!m.altered:m.frame?.valid)?'check':'warn')+s+'</button>').join('');
  $('auto').hidden=!m.frame?.valid&&!m.burst;$('scale').hidden=$('auto').hidden||!!m.frame?.spreader;
  $('checks').children[0].onclick=plain?()=>typeDiameters(true):hand?()=>$('edit').click():m.frame?.spreader?showScale:openFrame;
  $('checks').children[1].onclick=plain?()=>typeDiameters(true):hand?showCalculation:()=>inspectAxis(weak.length?weak[0]>>1:active);
  $('readings').innerHTML=ds.map((v,i)=>{
-   const bad=!hand&&(!m.ready||weak.some(k=>(k>>1)===i));
-   const label=hand?'Manual':plain?'':bad?'Obscured':v?'':'No scale';
+   const bad=!hand&&!set&&(!m.ready||weak.some(k=>(k>>1)===i));
+   const label=hand?'Manual':set?'By hand':plain?'':bad?'Obscured':v?'':'No scale';
    return '<button class="drow '+(active===i?'active':'')+'" data-num="'+i+'" style="--c:'+colors[i]+'"><span class="axisIcon" style="--angle:'+45*i+'deg"></span><b>D'+(i+1)+'</b><span>'+45*i+'°</span>'+(label?'<small class="'+(bad?'flag':'')+'">'+label+'</small>':'')+'<strong>'+(v?format(v)+' <em>mm</em>':'—')+'</strong>'+icon('expand')+'</button>'
  }).join('');
  $('readings').querySelectorAll('button').forEach(b=>b.onclick=()=>inspectAxis(+b.dataset.num));
  const bySpreader=spreaderMean(m);
- let message=hand?'Calculated from four manually entered diameters.'+(bySpreader?' '+spreaderGap(bySpreader,mean):''):clear&&bySpreader?spreaderDoubt:m.synthetic&&clear?'Simulation only. This result is excluded from field records.':m.burst&&!clear&&!hand&&gate==='incomplete'?'An image failed the checks. Open the three-frame details and retake.':m.altered?'Adjusted guides are for inspection only. Rescan to check the original photo.':info[1];
+ let message=hand?'Calculated from four manually entered diameters.'+(bySpreader?' '+spreaderGap(bySpreader,mean):''):set?'The sand edge was set by hand on this photo. '+spreaderDoubt:canSet?'The sand edge could not be read all the way round. Slide each dot onto the edge of the sand, the red ones first, then tap Use this edge. Or retake.':clear&&bySpreader?spreaderDoubt:m.synthetic&&clear?'Simulation only. This result is excluded from field records.':m.burst&&!clear&&!hand&&gate==='incomplete'?'An image failed the checks. Open the three-frame details and retake.':m.altered?'Adjusted guides are for inspection only. Rescan to check the original photo.':info[1];
  $('alert').innerHTML=icon(clear?'info':'warn')+'<span>'+message+'</span>';
  $('alert').classList.toggle('clear',clear);
- $('alert').onclick=()=>plain?typeDiameters(true):hand||clear?showCalculation():m.altered?$('auto').click():m.burst&&gate!=='spacing'?showBurst():m.frame?.spreader?showScale():openFrame();
+ $('useEdge').hidden=!canSet;
+ $('alert').onclick=()=>plain?typeDiameters(true):hand||clear?showCalculation():canSet?null:m.altered?$('auto').click():m.burst&&gate!=='spacing'?showBurst():m.frame?.spreader?showScale():openFrame();
  $('hint').innerHTML=icon('move')+'<span>Tap a diameter to inspect both edges. Pinch or scroll to zoom.</span>';
  $('save').lastChild.textContent=$('save2').lastChild.textContent=m.sample?(m.synthetic?'Try another scan':'Start field test'):recordId?'Update test':clear?'Save test':'Save draft';
  $('save').onclick=()=>m.sample?(m.synthetic?demoMenu():startTest()):saveRecord();

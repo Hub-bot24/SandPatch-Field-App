@@ -94,7 +94,15 @@ C.onpointermove=e=>{
  if(!touches.has(e.pointerId))return;
  let p=local(e);touches.set(e.pointerId,p);if(touches.size>1){let [a,b]=touches.values(),d=dist(a,b);if(pinch)setZoom(view.k*d/pinch,[(a[0]+b[0])/2,(a[1]+b[1])/2]);pinch=d;return}
  if(!drag)return;let dx=p[0]-drag.p[0],dy=p[1]-drag.p[1];
- if(drag.pt){drag.pt[0]=clamp(drag.original[0]+dx/view.k,0,img.width);drag.pt[1]=clamp(drag.original[1]+dy/view.k,0,img.height);if(!scaleMode){m.altered=true}update()}
+ if(drag.pt){
+  let mx=dx/view.k,my=dy/view.k;
+  // On a spreader photo an end slides along its own diameter, so the line
+  // still runs across the middle of the patch.
+  if(!scaleMode&&m.frame?.spreader&&drag.index!==undefined){
+   const other=m.axes[drag.index>>1][1-(drag.index&1)],ux=drag.original[0]-other[0],uy=drag.original[1]-other[1],len=Math.hypot(ux,uy)||1,along=(mx*ux+my*uy)/len;
+   mx=along*ux/len;my=along*uy/len
+  }
+  drag.pt[0]=clamp(drag.original[0]+mx,0,img.width);drag.pt[1]=clamp(drag.original[1]+my,0,img.height);if(!scaleMode){m.altered=true}update()}
  else if(!drag.add||Math.hypot(dx,dy)>6){drag.add=false;view.x=clamp(view.x-dx/view.k,0,img.width);view.y=clamp(view.y-dy/view.k,0,img.height);drag.p=p;draw()}
 };
 C.onpointerup=C.onpointercancel=e=>{touches.delete(e.pointerId);if(drag?.add&&e.type==='pointerup'){if(points.length===2)points=[];points.push(source(local(e)))}drag=null;update()};
@@ -102,7 +110,7 @@ function stopScale(){scaleMode=false;points=[];$('scalePanel').hidden=true;$('ax
 on('scale',()=>openFrame());
 on('axis',()=>{hidden=false;stopScale();defaultView();update()});
 on('undo',()=>{if(historyStack.length){m=historyStack.pop();stopScale();setInputs()}});
-on('reset',()=>{snapshot();let {axes,tag,scale,ready,weak,mm,manual,mixed,frame,mode}=cp(original);Object.assign(m,{axes,tag,scale,ready,weak,mm,manual,mixed,frame,mode,altered:false});stopScale();hidden=false;defaultView();update()});
+on('reset',()=>{snapshot();let {axes,tag,scale,ready,weak,mm,manual,mixed,frame,mode}=cp(original);Object.assign(m,{axes,tag,scale,ready,weak,mm,manual,mixed,frame,mode,altered:false,byHand:false});stopScale();hidden=false;defaultView();update()});
 $('volume').oninput=()=>{m.vol=+$('volume').value;dirty=true;m.checked=false;update()};
 // The normal test: one photo for the record, then four diameters read with a
 // ruler or tape. Nothing printed is needed.
@@ -129,13 +137,24 @@ function manualDoubt(v){
  return low<80?'A patch under 80 mm is very small. Check you entered millimetres.':high>600?'A patch over 600 mm is very large. Check the readings.':high>low*1.25?'These diameters differ by more than 25%. Check for a typing mistake.':''
 }
 on('formula',()=>showCalculation());
+// Accept the sand edge as the dots now stand on the photo.
+// A red dot still where the photo left it is asked about once, because that is
+// the spot the app could not read.
+let edgeAsked=null;
+on('useEdge',()=>{
+ const still=(m.weak||[]).filter(i=>original?.axes?.[i>>1]&&dist(m.axes[i>>1][i&1],original.axes[i>>1][i&1])<1);
+ if(still.length&&edgeAsked!==original){edgeAsked=original;return toast((still.length===1?'A red dot has':still.length+' red dots have')+' not been moved. Slide '+(still.length===1?'it':'them')+' onto the edge of the sand. If already right, tap Use this edge again.')}
+ snapshot();m.byHand=true;
+ if(!edgeByHand(m)){m.byHand=false;return toast('Slide the dots onto the edge of the sand first. Each line must cross the whole patch.')}
+ update()
+});
 function run(mode='auto',series=null){
  let f= Math.min(1,1440/Math.max(img.width,img.height)),a=document.createElement('canvas');a.width=Math.round(f*img.width);a.height=Math.round(f*img.height);
  if(series){a.width=series.w;a.height=series.h;m.burst=series.audit;m.vol=m.synthetic?50:m.vol;m.name=m.synthetic?'Three-shot simulation':'Three-shot capture'}
  let g=a.getContext('2d');if(!series)g.drawImage(img,0,0,a.width,a.height);
  let res=series?series.scan:measurePhoto(g.getImageData(0,0,a.width,a.height).data,a.width,a.height,mode,false,m.tool);
  const convert=p=>[p[0]*img.width/a.width,p[1]*img.height/a.height];
- m.frame=res.frame;m.altered=false;m.frame.points=res.frame.points.map(convert);
+ m.frame=res.frame;m.altered=false;m.byHand=false;m.frame.points=res.frame.points.map(convert);
  if(m.frame.valid){
   m.frame.corners=res.frame.corners.map(convert);
   if(m.frame.compact){m.frame.pixelsPerMM*=img.width/a.width;m.frame.origin=convert(m.frame.origin)}
@@ -471,7 +490,7 @@ function draftOffer(){
 }
 on('save',()=>saveRecord());on('save2',()=>saveRecord());
 function filtered(){let q=$('query').value.toLowerCase();return records.filter(r=>passFilter(r)&&[r.id,r.m.position,r.m.tool?.name,r.m.tool?.mark,...Object.values(r.fields)].join(' ').toLowerCase().includes(q))}
-function status(r){return r.m.sample?'Example':!values(r.m).depth?'Retake':manualComplete(r.m)?'Manual':r.m.frame?.spreader?'Spreader · not proven':r.m.checked?'Field checked':'Photo · experimental'}
+function status(r){return r.m.sample?'Example':!values(r.m).depth?'Retake':manualComplete(r.m)?'Manual':values(r.m).gate==='adjusted'?'Spreader · edge by hand':r.m.frame?.spreader?'Spreader · not proven':r.m.checked?'Field checked':'Photo · experimental'}
 let logShown=60,logTimer;
 function renderLog(){
  objectURLs.forEach(s=>URL.revokeObjectURL(s));objectURLs=[];
@@ -490,7 +509,7 @@ async function openLog(){
 on('register',openLog);$('query').oninput=()=>{clearTimeout(logTimer);logTimer=setTimeout(()=>{logShown=60;renderLog()},180)};
 function dataRow(r){
  let {m,fields:{stone='',...f}}=r,v=values(m);
- return {id:r.id,status:status(r),capture_mode:m.burst?.mode||'Single photo',burst_status:m.burst?compareBurst(m.burst.rows,m.vol).reason:'',max_axis_range_mm:m.burst&&v.depth&&!v.hand?format(Math.max(...(compareBurst(m.burst.rows,m.vol).spread||[])),3):'',depth_range_mm:m.burst&&v.depth&&!v.hand?format(compareBurst(m.burst.rows,m.vol).depthRange,3):'',...f,stop_no:m.route?.chain===''?m.route.station+1:'',chain_source:m.route?(m.route.chain===''?'Numbered stop':'Run plan'):'',position:m.position,existing_stone_mm:stoneSize(stone),existing_surface:stoneSurface(stone),texture_1dp_mm:texture1(v.depth),lat:m.gps?.lat,lon:m.gps?.lon,gps_source:m.gps?.source,accuracy_m:m.gps?.acc,gps_time:m.gps?.at,volume_mL:m.vol,...toolColumns(m.tool),...Object.fromEntries(v.ds.map((v,i)=>['D'+(i+1)+'_mm',format(v,3)])),mean_mm:format(v.mean,3),spreader_mean_mm:spreaderMean(m)?format(spreaderMean(m),3):'',spreader_uncorrected_mm:spreaderPlain(m)?format(spreaderPlain(m),3):'',spreader_correction:spreaderPlain(m)&&photoTrim.spreader!==1?'x '+photoTrim.spreader:'',MTD_mm:format(v.depth,3),manual_axes:m.manual.map((x,i)=>x?'D'+(i+1):'').filter(Boolean).join(' '),scale:v.hand?'Manual':m.frame?.valid?(m.frame.spreader?'Spreader in the patch':m.frame.compact?'Two 64 mm targets':'340 mm frame'):'Unverified',frame_error_mm:format(m.frame?.residual,2),source:v.hand?'Manual':v.depth?m.frame?.spreader?'Spreader photo (not proven)':'Photo (experimental)':'Withheld',reason:v.hand?'':v.gate,lighting_mode:m.mode,photo:m.name}
+ return {id:r.id,status:status(r),capture_mode:m.burst?.mode||'Single photo',edge_by_hand:v.gate==='adjusted'?'Yes':'',burst_status:m.burst?compareBurst(m.burst.rows,m.vol).reason:'',max_axis_range_mm:m.burst&&v.depth&&!v.hand&&v.gate==='screened'?format(Math.max(...(compareBurst(m.burst.rows,m.vol).spread||[])),3):'',depth_range_mm:m.burst&&v.depth&&!v.hand&&v.gate==='screened'?format(compareBurst(m.burst.rows,m.vol).depthRange,3):'',...f,stop_no:m.route?.chain===''?m.route.station+1:'',chain_source:m.route?(m.route.chain===''?'Numbered stop':'Run plan'):'',position:m.position,existing_stone_mm:stoneSize(stone),existing_surface:stoneSurface(stone),texture_1dp_mm:texture1(v.depth),lat:m.gps?.lat,lon:m.gps?.lon,gps_source:m.gps?.source,accuracy_m:m.gps?.acc,gps_time:m.gps?.at,volume_mL:m.vol,...toolColumns(m.tool),...Object.fromEntries(v.ds.map((v,i)=>['D'+(i+1)+'_mm',format(v,3)])),mean_mm:format(v.mean,3),spreader_mean_mm:spreaderMean(m)?format(spreaderMean(m),3):'',spreader_uncorrected_mm:spreaderPlain(m)?format(spreaderPlain(m),3):'',spreader_correction:spreaderPlain(m)&&photoTrim.spreader!==1?'x '+photoTrim.spreader:'',MTD_mm:format(v.depth,3),manual_axes:m.manual.map((x,i)=>x?'D'+(i+1):'').filter(Boolean).join(' '),scale:v.hand?'Manual':m.frame?.valid?(m.frame.spreader?'Spreader in the patch':m.frame.compact?'Two 64 mm targets':'340 mm frame'):'Unverified',frame_error_mm:format(m.frame?.residual,2),source:v.hand?'Manual':v.depth?m.frame?.spreader?'Spreader photo (not proven)':'Photo (experimental)':'Withheld',reason:v.hand?'':v.gate,lighting_mode:m.mode,photo:m.name}
 }
 on('csv',()=>{
  const arr=filtered().filter(r=>!r.m.sample&&values(r.m).depth).map(dataRow);if(!arr.length)return;
