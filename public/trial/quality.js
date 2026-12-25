@@ -200,7 +200,7 @@ function edgeGrain(rect,N,t,from,to){
  });
  return sums.map((_,j)=>{let sum=0,count=0;for(let k=-7;k<=7;k++){const [a,b]=sums[(j+k+n)%n];sum+=a;count+=b}return count?sum/count:0})
 }
-function measureSand(rect,N,hole=0,band=null){
+function measureSand(rect,N,hole=0,band=null,dim=null){
  const t=traceSand(rect,N,hole,band),none={center:[N/2,N/2],base:N*.3,good:false,mixed:false,coverage:0,spread:1,cut:false,weak:[0,1,2,3,4,5,6,7],
   axes:[0,1,2,3].map(j=>[0,1].map(k=>polar([N/2,N/2],N*.3,j*Math.PI/4+k*Math.PI)))};
  if(!t)return none;
@@ -211,7 +211,17 @@ function measureSand(rect,N,hole=0,band=null){
  const rough=Math.sqrt(off.reduce((s,v)=>s+v*v,0)/n);
  const inner=edgeGrain(rect,N,t,.7,.9),outer=edgeGrain(rect,N,t,1.04,1.18);
  // Smooth ground just outside the line is shaded sand, not the edge of the patch.
- const shaded=t.radius.map((_,j)=>outer[j]<Math.max(edgeLimits.grain,1.6*inner[j]));
+ // How much of the ground around the edge was in hard shadow, and whether the
+ // shadow's own edge crosses the sand edge there.
+ const dimmed=t.radius.map((e,j)=>{
+  if(!dim)return [0,0];
+  let sum=0,count=0,part=0;
+  for(let r=e*.85;r<e*1.2;r+=2){const x=Math.round(t.center[0]+r*Math.cos(angle(j))),y=Math.round(t.center[1]+r*Math.sin(angle(j)));if(x>=0&&y>=0&&x<N&&y<N){const v=dim[y*N+x];sum+=v;count++;if(v>.05&&v<.95)part++}}
+  return count?[sum/count,part/count]:[0,0]
+ });
+ // Road that was in hard shadow has lost its grain in the photo, so the test
+ // cannot be made there; the contrast tests still apply.
+ const shaded=t.radius.map((_,j)=>dimmed[j][0]<.3&&outer[j]<Math.max(edgeLimits.grain,1.6*inner[j]));
  const poor=t.radius.map((_,j)=>!t.skip[j]&&(shaded[j]||t.split[j]<edgeLimits.split||(t.sand[j]-t.stone[j])/(t.sand[j]+10)<edgeLimits.contrast||Math.abs(off[j])>edgeLimits.bump));
  // Turn the four diameters so the tube's shadow falls half-way between two.
  let turn=0,span=6;
@@ -233,15 +243,18 @@ function measureSand(rect,N,hole=0,band=null){
   good:rough<=edgeLimits.rough&&bad<=edgeLimits.weakRays&&!cut}
 }
 function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
- let frame=inspectFrame(data,w,h),hidden=null;
+ let frame=inspectFrame(data,w,h),hidden=null,shadeAt=null;
  // No printed targets in view: use the spreader standing on the patch.
  if(!frame.valid&&!frame.count){
-  frame=spreaderFrame(data,w,h,tool);hidden=frame.hidden;delete frame.hidden
+  frame=spreaderFrame(data,w,h,tool);hidden=frame.hidden;delete frame.hidden;
+  // Hard shadow across the patch has been evened out; read the sand in that copy.
+  if(frame.relit)data=frame.relit;shadeAt=frame.shadeAt;delete frame.relit;delete frame.shadeAt
  }
  if(!frame.valid&&quickReject)return {frame,good:false,weak:[0,1,2,3,4,5,6,7],mixed:false,axes:[]};
  if(!frame.valid)return {...detect(data,w,h,null,mode),frame};
  // The spreader view is wider, because no printed frame limits the patch.
  const N=hidden?800:600,rect=new Uint8ClampedArray(N*N*4);
+ const dim=shadeAt?new Float32Array(N*N):null;
  const band=hidden&&frame.shadow!=null?frame.shadow:null,bandX=Math.cos(band),bandY=Math.sin(band),bandHalf=(tool?.tube>0?tool.tube:spreaderDefaults.tube)+6;
  const toPhoto=frame.compact?null:mapping(frameMM,frame.corners);
  const fromPixel=p=>frame.compact?p.map((v,j)=>frame.origin[j]+(v-N/2)*frame.pixelsPerMM/2):toPhoto([170+(p[0]-N/2)/2,170+(p[1]-N/2)/2]);
@@ -252,9 +265,10 @@ function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
   if(hidden&&Math.hypot(x-N/2,y-N/2)<170&&hidden(u,v)||band!==null&&(x-N/2)*bandX+(y-N/2)*bandY>0&&Math.abs((y-N/2)*bandX-(x-N/2)*bandY)<bandHalf){rect[4*i+3]=128;continue}
   if(frame.compact&&frame.points.some(pt=>(u-pt[0])**2+(v-pt[1])**2<(56*frame.pixelsPerMM)**2))continue;
   for(let j=0;j<3;j++)rect[4*i+j]=data[4*k+j];
+  if(dim)dim[i]=shadeAt(u,v);
   rect[4*i+3]=255
  }
- const inner=hidden?Math.round(tool?.pad>0?tool.pad:spreaderDefaults.pad)+8:0,result=measureSand(rect,N,inner,band);
+ const inner=hidden?Math.round(tool?.pad>0?tool.pad:spreaderDefaults.pad)+8:0,result=measureSand(rect,N,inner,band,dim);
  if(result.base<75||result.base>N/2-23)result.good=false;
  result.axes.flat().forEach((p,i)=>{
   if(Math.min(...p,N-p[0],N-p[1])<18&&!result.weak.includes(i))result.weak.push(i)

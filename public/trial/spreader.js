@@ -22,6 +22,81 @@ function linearGray(data,w,h){
  for(let i=0;i<g.length;i++)g[i]=(LINEAR[data[4*i]]+2*LINEAR[data[4*i+1]]+LINEAR[data[4*i+2]])/4;
  return g
 }
+// Hard shadow from the phone, the person or a post. Sunlight is yellow-white
+// and shade is lit by the blue sky, so shaded ground is bluer whatever it is
+// made of, while shaded sand is about as bright as sunlit road. The shaded
+// part is found by its colour and brought to the brightness it would have in
+// the sun, using ground of the same kind either side of the shadow's edge.
+// Returns null when the light is even, so those photos are read untouched.
+const shadeLimits={apart:.5,share:.015,gain:1.6,pairs:40};
+function relight(data,w,h){
+ const q=Math.max(1,Math.round(Math.min(w,h)/420)),W=Math.floor(w/q),H=Math.floor(h/q),n=W*H;
+ const red=new Float32Array(n),blue=new Float32Array(n),gray=new Float32Array(n);
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  let r=0,g=0,b=0;
+  for(let j=0;j<q;j++)for(let i=0;i<q;i++){const k=4*((y*q+j)*w+x*q+i);r+=LINEAR[data[k]];g+=LINEAR[data[k+1]];b+=LINEAR[data[k+2]]}
+  const m=q*q;red[y*W+x]=r/m;blue[y*W+x]=b/m;gray[y*W+x]=(r+2*g+b)/(4*m)
+ }
+ // Colour of the light over a small area, so that pixels crushed to black,
+ // which have no colour left, do not count.
+ const warm=blur(red,W,H,3),cool=blur(blue,W,H,3),c=new Float32Array(n);
+ const warmWide=blur(red,W,H,12),coolWide=blur(blue,W,H,12);
+ for(let i=0;i<n;i++)c[i]=warm[i]+cool[i]>2?Math.log((cool[i]+.25)/(warm[i]+.25)):Math.log((coolWide[i]+.05)/(warmWide[i]+.05));
+ // Two groups by colour.
+ const bins=new Float32Array(120),bin=v=>clamp(Math.round((v+1)*40),0,119);
+ for(let i=0;i<n;i++)bins[bin(c[i])]++;
+ let total=0;for(let i=0;i<120;i++)total+=i*bins[i];
+ let best=0,cut=0,low=0,sum=0,m0=0,m1=0;
+ for(let i=0;i<119;i++){
+  low+=bins[i];sum+=i*bins[i];if(!low||low===n)continue;
+  const a=sum/low,b=(total-sum)/(n-low),v=low*(n-low)*(a-b)*(a-b);
+  if(v>best){best=v;cut=i;m0=a/40-1;m1=b/40-1}
+ }
+ let shaded=0;for(let i=cut+1;i<120;i++)shaded+=bins[i];
+ if(m1-m0<shadeLimits.apart||shaded<n*shadeLimits.share||shaded>n*(1-shadeLimits.share))return null;
+ const lo=m0+.3*(m1-m0),hi=m0+.7*(m1-m0),part=new Float32Array(n);
+ for(let i=0;i<n;i++){const t=clamp((c[i]-lo)/(hi-lo),0,1);part[i]=t*t*(3-2*t)}
+ // The same ground just inside and just outside the shadow's edge.
+ const g=blur(gray,W,H,1),pairs=[],at=(x,y)=>part[Math.round(y)*W+Math.round(x)],inside=(x,y)=>x>=1&&y>=1&&x<W-1&&y<H-1;
+ for(let y=3;y<H-3;y+=2)for(let x=3;x<W-3;x+=2){
+  const i=y*W+x;if(part[i]<.3||part[i]>.7)continue;
+  const gx=part[i+2]-part[i-2],gy=part[i+2*W]-part[i-2*W],s=Math.hypot(gx,gy);if(s<.05)continue;
+  const ux=gx/s,uy=gy/s;let a=1,b=1;
+  while(a<14&&inside(x+ux*a,y+uy*a)&&at(x+ux*a,y+uy*a)<.97)a++;
+  while(b<14&&inside(x-ux*b,y-uy*b)&&at(x-ux*b,y-uy*b)>.03)b++;
+  a+=2;b+=2;
+  if(a>15||b>15||!inside(x+ux*a,y+uy*a)||!inside(x-ux*b,y-uy*b))continue;
+  if(at(x+ux*a,y+uy*a)<.97||at(x-ux*b,y-uy*b)>.03)continue;
+  pairs.push([g[Math.round(y+uy*a)*W+Math.round(x+ux*a)],g[Math.round(y-uy*b)*W+Math.round(x-ux*b)]])
+ }
+ if(pairs.length<shadeLimits.pairs)return null;
+ // Pale and dark ground each give one point; the line through them maps shade
+ // to sun. With one kind of ground only, a plain gain.
+ const dark=pairs.map(p=>p[0]).sort((a,b)=>a-b),split=Math.sqrt((dark[Math.floor(dark.length*.1)]+.5)*(dark[Math.floor(dark.length*.9)]+.5));
+ const A=pairs.filter(p=>p[0]<split),B=pairs.filter(p=>p[0]>=split);
+ let gain,lift=0;
+ const one=med(pairs.map(p=>p[1]/(p[0]+.5)));
+ if(A.length>pairs.length*.12&&B.length>pairs.length*.12){
+  const a0=med(A.map(p=>p[0])),a1=med(A.map(p=>p[1])),b0=med(B.map(p=>p[0])),b1=med(B.map(p=>p[1]));
+  if(b0>2.5*a0+2&&b1>1.5*a1){gain=(b1-a1)/(b0-a0);lift=a1-gain*a0}
+ }
+ if(gain===undefined)gain=one;
+ if(!(gain>shadeLimits.gain))return null;
+ const out=new Uint8ClampedArray(data),back=v=>255*Math.pow(clamp(v,0,255)/255,1/2.2);
+ for(let y=0;y<h;y++){
+  const fy=clamp((y+.5)/q-.5,0,H-1.001),y0=Math.floor(fy),v=fy-y0;
+  for(let x=0;x<w;x++){
+   const fx=clamp((x+.5)/q-.5,0,W-1.001),x0=Math.floor(fx),u=fx-x0,i=y0*W+x0;
+   const t=(part[i]*(1-u)+part[i+1]*u)*(1-v)+(part[i+W]*(1-u)+part[i+W+1]*u)*v;
+   if(t<.02)continue;
+   const k=4*(y*w+x),was=(LINEAR[data[k]]+2*LINEAR[data[k+1]]+LINEAR[data[k+2]])/4;
+   out[k]=out[k+1]=out[k+2]=back(was+t*(gain*was+lift-was))
+  }
+ }
+ // `shadeAt` gives how far a point of the photo was in shade, 0 to 1.
+ const shadeAt=(x,y)=>part[clamp(Math.floor(y/q),0,H-1)*W+clamp(Math.floor(x/q),0,W-1)];
+ return {data:out,gain,lift,share:shaded/n,pairs:pairs.length,shadeAt}
+}
 // Rough position: vote for centres of circles that are dark inside.
 function spreaderCandidates(lin,w,h){
  const q=Math.max(1,Math.round(Math.min(w,h)/360)),W=Math.floor(w/q),H=Math.floor(h/q),small=new Float32Array(W*H);
@@ -128,7 +203,7 @@ function roughOutline(all,cx,cy,r0,rays){
 }
 // Top of the tube: its outer edge and the edge of its hole are circles about
 // one centre, so both vote for the same point whatever their brightness.
-function tubeTop(lin,w,h,e){
+function tubeTop(lin,w,h,e,need=22){
  const R=e.major,half=Math.ceil(R*1.28),x0=Math.round(e.cx)-half,y0=Math.round(e.cy)-half,N=2*half+1;
  if(x0<2||y0<2||x0+N>w-2||y0+N>h-2)return null;
  const g=new Float32Array(N*N);
@@ -157,7 +232,7 @@ function tubeTop(lin,w,h,e){
  let top=0,r1=0;for(let r=low;r<=high;r++){const t=ring[r-1]+ring[r]+ring[r+1];if(t>top){top=t;r1=r}}
  const near=edges.filter(([x,y,ux,uy])=>{const dx=x-cx,dy=y-cy,r=Math.hypot(dx,dy);return Math.abs(r-r1)<2.5&&Math.abs(dx*ux+dy*uy)/r>.92});
  const bins=new Set(near.map(([x,y])=>Math.floor((Math.atan2(y-cy,x-cx)+Math.PI)/(2*Math.PI)*36)%36));
- if(bins.size<22||near.length<40)return null;
+ if(bins.size<need||near.length<40)return null;
  const f=fitEllipse(near,cx,cy,r1);
  if(f&&Math.hypot(f.cx-cx,f.cy-cy)<4&&f.minor/f.major>.85){cx=f.cx;cy=f.cy}
  return {x:x0+cx,y:y0+cy,radius:r1,support:bins.size/36}
@@ -250,7 +325,10 @@ function spreaderPose(steps,rim,e,w,h,dims,rays,shade=null,lens=null){
 function spreaderFrame(data,w,h,dims){
  dims={...spreaderDefaults,...Object.fromEntries(Object.entries(dims||{}).filter(([k,v])=>v>0))};
  const fail=(issue,extra)=>({valid:false,spreader:true,count:0,points:[],issue,...extra});
- const lin=linearGray(data,w,h),at=sampler(lin,w,h),rays=240;
+ // The tube is read in the photo as taken: evening out the light flattens
+ // the little contrast the metal has in shade.
+ const raw=linearGray(data,w,h),lit=relight(data,w,h);if(lit)data=lit.data;
+ const lin=lit?linearGray(data,w,h):raw,at=sampler(lin,w,h),rays=240;
  // Try each rough position in full and keep the widest outline that passes.
  // Rings inside the base (the tube, its hole, sand lying on the disc) can
  // look like a smaller base, but only the real one has nothing wider.
@@ -266,7 +344,8 @@ function spreaderFrame(data,w,h,dims){
   const point=[e.cx,e.cy],note=(issue,extra)=>{if(!worst||e.major>worst.size)worst={size:e.major,out:fail(issue,{points:[point],...extra})}};
   if(e.major<spreaderLimits.minRadius*Math.min(1,Math.min(w,h)/1440)){note('far');continue}
   if(Math.min(e.cx,e.cy,w-e.cx,h-e.cy)<e.major*1.3){note('offCentre');continue}
-  const rim=tubeTop(lin,w,h,e);
+  // In hard shadow the shaded half of the ring is faint, so half a ring will do.
+  const rim=tubeTop(raw,w,h,e,lit?18:22);
   if(!rim){note('noTube');continue}
   const shade=shadowSide(at,e);let pose=spreaderPose(steps,rim,e,w,h,dims,rays,shade);
   if(shade===null&&!pose.issue&&pose.rms>spreaderLimits.rms){
@@ -303,7 +382,7 @@ function spreaderFrame(data,w,h,dims){
   return false
  };
  const mm=dist(onSand(-50,0),onSand(50,0))/100;
- return {valid:true,spreader:true,count:1,points:[point],corners,residual:pose.rms,pixelsPerMM:mm,hidden,...info}
+ return {valid:true,spreader:true,count:1,points:[point],corners,residual:pose.rms,pixelsPerMM:mm,hidden,relit:lit?lit.data:null,shadeAt:lit?lit.shadeAt:null,shade:lit?lit.share:0,...info}
 }
 // What to tell the person holding the phone, from one frame of the live view.
 // `ready` means the spreader is read and the phone looks nearly straight down
