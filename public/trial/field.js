@@ -26,6 +26,7 @@ const reasons={
  noTube:['Tube not clear','The top of the tube could not be seen. Hold the phone above the spreader and look straight down the tube.'],
  tubeAngle:['Tube not clear','The top of the tube could not be read. Hold the phone above the spreader and look straight down the tube.'],
  outline:['Base not clear','The edge of the spreader\'s base could not be read. Wipe any sand off the base, shade the spreader with your body if the sun is on it, and retake.'],
+ bright:['Sand too bright','The sand is burnt out to plain white in the photo, so its edge cannot be read. Shade all of the patch with your body and retake.'],
  cut:['Patch runs out of the photo','Lift the phone higher, so that all of the sand is in the photo with road showing around it, and retake.'],
  shape:['Edge not clear','Centre the patch and keep hands and tools off the edge, then retake. If a shadow crosses the patch, shade all of it with your body. Or tap a diameter below and type your ruler readings.'],
  edge:['Check edges','One or more edges could not be read. Clear anything lying on them and retake. If a shadow crosses the patch, shade all of it with your body. Or tap a diameter below and type your ruler readings.'],
