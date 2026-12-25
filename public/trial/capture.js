@@ -108,8 +108,8 @@ function aimGuide(s){
 }
 // What to do about a full-size frame that could not be measured, in the few
 // words the live view has room for.
-const liveHints={bright:'Sand too bright. Shade all of the patch with your body',shape:'Edge not clear. Put all of the patch in your shadow, or none of it',edge:'Edge not clear. Put all of the patch in your shadow, or none of it',shadow:'Put all of the patch in your shadow, or none of it',
- cut:'Lift the phone higher',angle:'Move over the tube',tubeAngle:'Look straight down the tube',noTube:'Look straight down the tube',outline:'Base not clear. Wipe sand off it or shade it',
+const liveHints={bright:'Very bright sand. Hold the phone a little lower',shape:'Edge not clear yet. Keep holding, nothing lying on the edge',edge:'Edge not clear yet. Keep holding, nothing lying on the edge',shadow:'Reading the edge across the shadow. Keep holding',
+ cut:'Lift the phone higher',angle:'Move over the tube',tubeAngle:'Look straight down the tube',noTube:'Look straight down the tube',outline:'Base not clear. Wipe sand off it',
  far:'Move closer',offCentre:'Bring the spreader to the middle',noSpreader:'Point at the spreader on the sand'};
 // Measures full-size frames in the background while the phone is lined up.
 // Two frames that pass and agree end the capture at once, so a photo is
@@ -151,7 +151,7 @@ function liveLook(s,ready){
    shot.canvas.width=0;
    // One or two unclear ends: say which side of the sand.
    const sides=(sample?.reason==='shape'||sample?.reason==='edge')&&sample.weak?.length&&sample.weak.length<5&&typeof edgeSide==='function';
-   s.live.hint=error?'':sides?'Can\'t see the '+edgeSide(sample.weak[0])+' edge. Clear it, or shade the whole patch':liveHints[sample.reason]||'';
+   s.live.hint=error?'':sides?'Can\'t see the '+edgeSide(sample.weak[0])+' edge. Clear anything lying on it':liveHints[sample.reason]||'';
    return
   }
   s.live.hint='';
