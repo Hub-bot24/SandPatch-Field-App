@@ -185,7 +185,7 @@ function aboutMiddle(t){
  return out
 }
 // Limits set on simulated seals, then checked on patches they were not set on.
-const edgeLimits={linear:true,split:.45,contrast:.3,grain:.05,rough:.065,bump:.2,weakRays:14};
+const edgeLimits={linear:true,split:.45,contrast:.3,grain:.05,rough:.065,bump:.2,dent:.1,weakRays:14};
 // Average change between points 2 mm apart in a band around the traced edge.
 // Stone is grainy and sand is smooth, even when the sand is in shade.
 function edgeGrain(rect,N,t,from,to){
@@ -199,6 +199,24 @@ function edgeGrain(rect,N,t,from,to){
   return [sum,count]
  });
  return sums.map((_,j)=>{let sum=0,count=0;for(let k=-7;k<=7;k++){const [a,b]=sums[(j+k+n)%n];sum+=a;count+=b}return count?sum/count:0})
+}
+// Directions where something lies over the sand edge, such as a dark boot. It
+// looks like road, so the edge is traced around it and the patch reads small.
+// A real edge follows a smooth oval closely (within 4% of the radius on the
+// real patches), while a boot pushes a broad dent into it. The oval is fitted
+// again without the rays that stray from it, so the dent cannot pull it in.
+function coveredRays(t){
+ const n=t.radius.length,terms=j=>{const a=j*2*Math.PI/n;return [1,Math.cos(a),Math.sin(a),Math.cos(2*a),Math.sin(2*a)]};
+ const even=t.radius.map((_,j)=>med([-4,-3,-2,-1,0,1,2,3,4].map(k=>t.radius[(j+k+n)%n])));
+ let use=t.skip.map(v=>!v),off=null;
+ for(let round=0;round<6;round++){
+  const M=Array.from({length:5},()=>Array(6).fill(0));let used=0;
+  for(let j=0;j<n;j++){if(!use[j])continue;used++;const row=terms(j);for(let a=0;a<5;a++){for(let b=0;b<5;b++)M[a][b]+=row[a]*row[b];M[a][5]+=row[a]*even[j]}}
+  const fit=used>=n/2?solve(M):null;if(!fit||!(fit[0]>0))break;
+  off=even.map((v,j)=>v/terms(j).reduce((sum,x,a)=>sum+x*fit[a],0)-1);
+  use=off.map((v,j)=>!t.skip[j]&&Math.abs(v)<.06)
+ }
+ return t.radius.map((_,j)=>!!off&&!t.skip[j]&&off[j]<-edgeLimits.dent)
 }
 function measureSand(rect,N,hole=0,band=null,dim=null){
  const t=traceSand(rect,N,hole,band),none={center:[N/2,N/2],base:N*.3,good:false,mixed:false,coverage:0,spread:1,cut:false,weak:[0,1,2,3,4,5,6,7],
@@ -224,6 +242,7 @@ function measureSand(rect,N,hole=0,band=null,dim=null){
  // Nor where the shadow's own edge crosses: half-lit road is smoothed too.
  const shaded=t.radius.map((_,j)=>dimmed[j][0]<.3&&dimmed[j][1]<.1&&outer[j]<Math.max(edgeLimits.grain,1.6*inner[j]));
  const poor=t.radius.map((_,j)=>!t.skip[j]&&(shaded[j]||t.split[j]<edgeLimits.split||(t.sand[j]-t.stone[j])/(t.sand[j]+10)<edgeLimits.contrast||Math.abs(off[j])>edgeLimits.bump));
+ const covered=coveredRays(t);
  // Turn the four diameters so the tube's shadow falls half-way between two.
  let turn=0,span=6;
  if(t.skip.some(Boolean)){
@@ -242,9 +261,9 @@ function measureSand(rect,N,hole=0,band=null,dim=null){
  }
  const weak=[],axes=[0,1,2,3].map(j=>[0,1].map(k=>{
   // Each end is the average edge over 12 degrees either side.
-  let sum=0,bad=0;const mid=Math.round(turn+j*n/8+k*n/2);
-  for(let i=-span;i<=span;i++){const q=(mid+i+n)%n;sum+=t.skip[q]&&oval?oval(q):t.radius[q];bad+=poor[q]||t.skip[q]&&!oval}
-  if(bad>span/2)weak.push(2*j+k);
+  let sum=0,bad=0,under=false;const mid=Math.round(turn+j*n/8+k*n/2);
+  for(let i=-span;i<=span;i++){const q=(mid+i+n)%n;sum+=t.skip[q]&&oval?oval(q):t.radius[q];bad+=poor[q]||t.skip[q]&&!oval;under||=covered[q]}
+  if(under||bad>span/2)weak.push(2*j+k);
   return polar(t.center,sum/(2*span+1),angle(mid))
  }));
  const levels=t.sand.slice().sort((a,b)=>a-b),bad=poor.filter(Boolean).length;
@@ -284,6 +303,7 @@ function evenShade(rect,before,dim,N,t,inner){
  }
  return true
 }
+const photoLimits={burnt:.5};
 function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
  const taken=data;let frame=inspectFrame(data,w,h),hidden=null,shadeAt=null;
  // No printed targets in view: use the spreader standing on the patch.
@@ -296,6 +316,8 @@ function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
  if(!frame.valid)return {...detect(data,w,h,null,mode),frame};
  // The spreader view is wider, because no printed frame limits the patch.
  const N=hidden?800:600,rect=new Uint8ClampedArray(N*N*4);
+ // Sand the camera has burnt out to plain white carries no edge to read.
+ const burnt=hidden?new Uint8Array(N*N):null;
  const dim=shadeAt?new Float32Array(N*N):null,before=shadeAt?new Float32Array(N*N):null,light=v=>255*(v/255)**2.2;
  const band=hidden&&frame.shadow!=null?frame.shadow:null,bandX=Math.cos(band),bandY=Math.sin(band),bandHalf=(tool?.tube>0?tool.tube:spreaderDefaults.tube)+6;
  const toPhoto=frame.compact?null:mapping(frameMM,frame.corners);
@@ -307,12 +329,25 @@ function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
   if(hidden&&Math.hypot(x-N/2,y-N/2)<170&&hidden(u,v)||band!==null&&(x-N/2)*bandX+(y-N/2)*bandY>0&&Math.abs((y-N/2)*bandX-(x-N/2)*bandY)<bandHalf){rect[4*i+3]=128;continue}
   if(frame.compact&&frame.points.some(pt=>(u-pt[0])**2+(v-pt[1])**2<(56*frame.pixelsPerMM)**2))continue;
   for(let j=0;j<3;j++)rect[4*i+j]=data[4*k+j];
+  if(burnt&&Math.max(taken[4*k],taken[4*k+1],taken[4*k+2])>=253)burnt[i]=1;
   if(dim){dim[i]=shadeAt(u,v);before[i]=(light(taken[4*k])+2*light(taken[4*k+1])+light(taken[4*k+2]))/4}
   rect[4*i+3]=255
  }
  const inner=hidden?Math.round(tool?.pad>0?tool.pad:spreaderDefaults.pad)+8:0,first=measureSand(rect,N,inner,band,dim);
  const result=dim&&first.outline&&evenShade(rect,before,dim,N,first.outline,inner)?measureSand(rect,N,inner,band,dim):first;
  delete result.outline;delete first.outline;
+ if(burnt&&result.base>0){
+  // With most of the sand at full white the edge reads wide (checked on the
+  // real photos made brighter: fine at a third burnt out, up to 3% wide at
+  // three quarters). Such a frame is not measured.
+  let all=0,white=0;const [ox,oy]=result.center,far=.9*result.base;
+  for(let a=0;a<360;a+=2)for(let r=inner+16;r<far;r+=4){
+   const x=Math.round(ox+r*Math.cos(a*Math.PI/180)),y=Math.round(oy+r*Math.sin(a*Math.PI/180)),i=y*N+x;
+   if(x<0||y<0||x>=N||y>=N||rect[4*i+3]!==255)continue;
+   all++;white+=burnt[i]
+  }
+  if(all&&white/all>photoLimits.burnt){result.good=false;result.glare=true}
+ }
  if(result.base<75||result.base>N/2-23)result.good=false;
  result.axes.flat().forEach((p,i)=>{
   if(Math.min(...p,N-p[0],N-p[1])<18&&!result.weak.includes(i))result.weak.push(i)

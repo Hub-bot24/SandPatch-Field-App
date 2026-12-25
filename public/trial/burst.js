@@ -9,7 +9,7 @@ function burstSample(scan) {
   scan.axes.map(([a,b]) => dist(T(a),T(b))) : null;
  const ok = ds?.length === 4 && ds.every(d => Number.isFinite(d) && d>0);
  return { ds:ok?ds:null, compact:!!scan.frame.compact, mixed:scan.mixed,
-  reason:!scan.frame.valid?scan.frame.issue:!scan.good?(scan.cut?'cut':'shape'):!ok?'edge':'ok',
+  reason:!scan.frame.valid?scan.frame.issue:!scan.good?(scan.cut?'cut':scan.glare?'bright':'shape'):!ok?'edge':'ok',
   weak:scan.weak, residual:scan.frame.residual };
 }
 function compareBurst(rows,volume) {

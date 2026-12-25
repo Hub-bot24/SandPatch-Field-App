@@ -108,14 +108,14 @@ function aimGuide(s){
 }
 // What to do about a full-size frame that could not be measured, in the few
 // words the live view has room for.
-const liveHints={shape:'Edge not clear. Put all of the patch in your shadow, or none of it',edge:'Edge not clear. Put all of the patch in your shadow, or none of it',shadow:'Put all of the patch in your shadow, or none of it',
+const liveHints={bright:'Sand too bright. Shade all of the patch with your body',shape:'Edge not clear. Put all of the patch in your shadow, or none of it',edge:'Edge not clear. Put all of the patch in your shadow, or none of it',shadow:'Put all of the patch in your shadow, or none of it',
  cut:'Lift the phone higher',angle:'Move over the tube',tubeAngle:'Look straight down the tube',noTube:'Look straight down the tube',outline:'Base not clear. Wipe sand off it or shade it',
  far:'Move closer',offCentre:'Bring the spreader to the middle',noSpreader:'Point at the spreader on the sand'};
 // Measures full-size frames in the background while the phone is lined up.
 // Two frames that pass and agree end the capture at once, so a photo is
 // never taken and then refused. Returns false when this cannot run here.
 function liveLook(s,ready){
- if(typeof Worker!=='function')return false;
+ if(typeof Worker!=='function'||s.noWorker)return false;
  if(!s.live)s.live={good:[],hint:'',count:0,began:now()};
  if(!s.pool)s.pool=[];
  if(!ready||s.taking||s.video.readyState<2)return true;
@@ -124,6 +124,8 @@ function liveLook(s,ready){
   try{slot={worker:new Worker('scan-worker.js'),busy:false};s.pool.push(slot)}catch{return s.pool.length>0}
  }
  if(!slot)return true;
+ // The phone was turned: start again with frames of the new shape.
+ if(s.dimensions&&s.dimensions!==frameSize(s.video).join('x')){s.dimensions=null;s.live.good.forEach(g=>{g.canvas.width=0});s.live.good=[]}
  let shot;try{shot=snapshotFrame(s,Math.min(s.live.good.length,2))}catch{return true}
  // A sparse copy of the picture, kept after the frame itself has gone to the
  // worker: a camera that hands over the same picture twice must not be
@@ -131,11 +133,18 @@ function liveLook(s,ready){
  const step=Math.max(4,4*Math.floor(shot.data.length/16000)),mark=new Uint8Array(Math.floor(shot.data.length/step));
  for(let i=0;i<mark.length;i++)mark[i]=shot.data[i*step+1];
  const taken=performance.now(),free=()=>{slot.busy=false;clearTimeout(slot.timer)};
+ // A worker that failed or went quiet is closed, so that a late answer never
+ // reaches the next frame. After two in a row, measure without workers.
+ const lost=()=>{
+  free();shot.canvas.width=0;slot.worker.terminate();
+  if(s.pool)s.pool=s.pool.filter(p=>p!==slot);
+  if((s.lost=(s.lost||0)+1)>1)s.noWorker=true
+ };
  slot.busy=true;
- slot.timer=setTimeout(()=>{free();shot.canvas.width=0},22000);
- slot.worker.onerror=event=>{event.preventDefault();free();shot.canvas.width=0};
+ slot.timer=setTimeout(lost,12000);
+ slot.worker.onerror=event=>{event.preventDefault();lost()};
  slot.worker.onmessage=event=>{
-  free();
+  free();s.lost=0;
   if(s.cancelled||s.taking||s!==captureSession){shot.canvas.width=0;return}
   const {scan,sample,error}=event.data;
   if(error||!sample?.ds){
@@ -147,15 +156,28 @@ function liveLook(s,ready){
   }
   s.live.hint='';
   // Only frames from the last few seconds may confirm each other.
-  s.live.good=s.live.good.filter(g=>{const keep=taken-g.taken<6000;if(!keep)g.canvas.width=0;return keep});
-  const mine={...shot,scan,sample,taken,mark},agree=g=>g.mark.some((v,i)=>v!==mark[i])&&compareBurst([g.sample,sample,sample].map(r=>({...r,of:5})),s.tool.vol).ok,pair=s.live.good.find(agree);
+  // Frames of one hold: the last 6 seconds, longer on a phone that measures slowly.
+  const span=Math.max(6000,3*(performance.now()-taken));
+  s.live.good=s.live.good.filter(g=>{const keep=taken-g.taken<span;if(!keep)g.canvas.width=0;return keep});
+  const mine={...shot,scan,sample,taken,mark},agree=g=>g.w===shot.w&&g.h===shot.h&&g.mark.some((v,i)=>v!==mark[i])&&compareBurst([g.sample,sample,sample].map(r=>({...r,of:5})),s.tool.vol).ok,pair=s.live.good.find(agree);
   // A camera that keeps handing over one and the same picture has stopped.
   s.live.hint=s.live.good.length&&s.live.good.every(g=>!g.mark.some((v,i)=>v!==mark[i]))?'Camera picture has stopped. Close the camera and open it again':'';
   s.live.good.push(mine);
+  // Next was tapped with the phone still over the patch just saved. Do not
+  // file that patch again by itself; the button still takes it on purpose.
+  if(pair&&samePatch(sample.ds)){s.live.hint='Same patch as the last one. Go to the next, or tap to measure it again';return}
   if(pair)liveFinish(s,pair,mine)
  };
  slot.worker.postMessage({w:shot.w,h:shot.h,data:shot.data,tool:s.tool},[shot.data.buffer]);
  return true
+}
+// The four diameters of the test saved last, within the last ten minutes. The
+// phone may since have been turned a quarter, which swaps them in pairs.
+function samePatch(ds){
+ const last=records.filter(r=>!r.m.sample).reduce((a,r)=>!a||r.time>a.time?r:a,null);
+ if(!last||Date.now()-last.time>600000||last.m.burst?.mode==='Simulation')return false;
+ const was=last.m.burst?.rows.find(r=>r.ds)?.ds;
+ return !!was&&[0,2].some(turn=>ds.every((d,i)=>Math.abs(d-was[(i+turn)%4])<=MAX_AXIS_RANGE_MM))
 }
 async function liveFinish(s,a,b){
  if(s.taking)return;
@@ -195,6 +217,10 @@ function newFrame(s){
  })
 }
 function canvasFor(w,h){const a=document.createElement('canvas');a.width=w;a.height=h;return a}
+function frameSize(video){
+ const ratio=Math.min(1,1920/Math.max(video.videoWidth,video.videoHeight));
+ return [Math.round(ratio*video.videoWidth),Math.round(ratio*video.videoHeight)]
+}
 function snapshotFrame(s,index){
  let canvas,data,w,h;
  if(s.simulation){
@@ -202,8 +228,8 @@ function snapshotFrame(s,index){
   ({data,w,h}=fixture(name));canvas=canvasFor(w,h);
   canvas.getContext('2d').putImageData(new ImageData(data,w,h),0,0)
  }else{
-  const video=s.video,ratio=Math.min(1,1920/Math.max(video.videoWidth,video.videoHeight));
-  w=Math.round(ratio*video.videoWidth);h=Math.round(ratio*video.videoHeight);
+  const video=s.video;
+  [w,h]=frameSize(video);
   if(!w||!h||s.dimensions&&s.dimensions!==w+'x'+h)throw Error('resolution');
   s.dimensions=w+'x'+h;
   canvas=canvasFor(w,h);const context=canvas.getContext('2d',{willReadFrequently:true});
@@ -267,7 +293,7 @@ async function collect(s){
 }
 function analyseOne(s,shot){
  return new Promise((resolve,reject)=>{
-  if(!s.worker){
+  if(!s.worker&&!s.noWorker){
    try{s.worker=new Worker('scan-worker.js')}catch{}
   }
   const fallback=()=>{
@@ -277,7 +303,7 @@ function analyseOne(s,shot){
   };
   if(!s.worker)return fallback();
   let done=false;
-  const timeout=setTimeout(()=>{if(!done){done=true;reject(Error('Scan timeout'))}},22000);
+  const timeout=setTimeout(()=>{if(!done){done=true;s.abort=null;s.noWorker=true;fallback()}},12000);
   s.abort=()=>{clearTimeout(timeout);reject(Error('cancelled'))};
   s.worker.onmessage=e=>{
    if(done)return;done=true;clearTimeout(timeout);s.abort=null;
@@ -290,7 +316,9 @@ function analyseOne(s,shot){
 async function takeSeries(s){
  if(!s||s.taking)return;
  s.taking=true;
- try{s.worker=new Worker('scan-worker.js')}catch{}
+ // Any live frames were of the phone as it was held then.
+ s.dimensions=null;s.pool?.forEach(p=>{clearTimeout(p.timer);p.worker.terminate()});s.pool=null;
+ if(!s.noWorker)try{s.worker=new Worker('scan-worker.js')}catch{}
  $('shutter').disabled=true;$('shutter').hidden=true;$('workBar').hidden=false;
  $('workFill').style.width='5%';$('liveCounter').textContent='';
  if(s.simulation){$('liveMode').textContent='Simulated burst';$('liveView').hidden=true}
