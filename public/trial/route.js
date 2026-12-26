@@ -409,7 +409,8 @@ function relabelled(r,slot){
 }
 async function routeMove(row,slot){
  const other=records.find(r=>r.id!==row.id&&!r.m.sample&&r.m.route?.id===slot.id&&r.m.route.key===slot.key&&routeMatches(r,r.m.route)&&values(r.m).depth);
- const changed=[relabelled(row,slot),...(other?[relabelled(other,row.m.route)]:[])];
+ if([row,other].some(r=>r&&keptRows.has(r.id)))throw Error('Not stored yet');
+ const changed=await Promise.all([relabelled(row,slot),...(other?[relabelled(other,row.m.route)]:[])].map(r=>photoPack(r)));
  const tx=await storeTx('tests','readwrite');
  await new Promise((ok,bad)=>{for(const r of changed)tx.objectStore('tests').put(r);tx.oncomplete=ok;tx.onabort=tx.onerror=()=>bad(tx.error)});
  await refreshBook();

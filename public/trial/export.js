@@ -110,6 +110,7 @@ function sameJobRecord(a,b){
 // Abort the entire transaction if another tab touched any of these records.
 async function removeVerifiedRows(rows){
  if(!rows.length||busy||dirty)throw Error('Finish the current test first.');
+ if(rows.some(r=>keptRows.has(r.id)))throw Error('A photo is still being stored. Try again in a moment.');
  if(rows.some(r=>r.m.route))routeArchive(rows);
  const tx=await storeTx('tests','readwrite');
  return new Promise((resolve,reject)=>{
@@ -118,7 +119,7 @@ async function removeVerifiedRows(rows){
   for(const row of rows){
    const req=tab.get(row.id);
    req.onsuccess=()=>{
-    if(!sameJobRecord(req.result,row)||dirty||busy){tx.abort();return}
+    if(!sameJobRecord(photoOpen(req.result),row)||dirty||busy){tx.abort();return}
     tab.delete(row.id)
    }
   }
@@ -142,7 +143,7 @@ function jobVerified(list){
 async function exportJob(){
  modal('Export job','<p id="zipWait" role="status">Reading saved tests…</p>');
  const wait=$('zipWait');let groups;
- try{groups=jobGroups(await storeData('getAll'))}catch{wait.textContent='Cannot read saved records. Keep this browser open and check device storage.';return}
+ try{groups=jobGroups(await allRows())}catch{wait.textContent='Cannot read saved records. Keep this browser open and check device storage.';return}
  if(!$('modal').open||wait!==$('zipWait'))return;
  if(!groups.length){wait.textContent='Save a field test first. Practice scans stay out of exports.';return}
  modal('Export job','<div class="zipBox"><label>Project, road and lot<select id="zipGroup"></select></label><label hidden id="zipSplit">Large job • save every part separately<select id="zipPart"></select></label><div id="zipSummary"></div><div id="zipResult" role="status"></div><div class="zipButtons"><button class="btn primary full" id="zipBuild">'+icon('download')+' Prepare ZIP</button><button id="zipVerify" class="btn full">Check a transferred ZIP</button><input type="file" id="zipInput" accept=".zip,application/zip" hidden></div><p class="zipFoot">Includes saved tests only. Exports keep your records here. Store location data and photos on an approved work drive.</p></div>');
@@ -174,7 +175,7 @@ async function exportJob(){
    box.querySelector('progress').value=start+Math.floor(length*n/total)
   };
   try{
-   const fresh=jobGroups(await storeData('getAll')).find(g=>jobKey(g[0])===key);
+   const fresh=jobGroups(await allRows()).find(g=>jobKey(g[0])===key);
    if(!fresh||(!file&&(fresh.length!==current().length||fresh.some((r,i)=>!sameJobRecord(r,current()[i])))))throw Error('Records changed. Close and reopen Export job.');
    const rows=file?await jobSubset(file,fresh):jobParts(fresh)[+part.value];
    const zip=await jobZip(rows,progress(file?'Checking originals…':'Preparing photos and Excel…',0,file?50:100));

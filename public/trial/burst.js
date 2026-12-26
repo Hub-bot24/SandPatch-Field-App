@@ -10,7 +10,19 @@ function burstSample(scan) {
  const ok = ds?.length === 4 && ds.every(d => Number.isFinite(d) && d>0);
  return { ds:ok?ds:null, compact:!!scan.frame.compact, mixed:scan.mixed,
   reason:!scan.frame.valid?scan.frame.issue:!scan.good?(scan.cut?'cut':scan.glare?'bright':'shape'):!ok?'edge':'ok',
-  weak:scan.weak, ...(scan.over?.length?{over:scan.over}:{}), residual:scan.frame.residual, ...(scan.burnt?{burnt:scan.burnt}:{}) };
+  weak:scan.weak, ...(scan.over?.length?{over:scan.over}:{}), residual:scan.frame.residual, ...(scan.burnt?{burnt:scan.burnt}:{}),
+  ...(ok&&scan.ring?{ring:scan.ring}:{}) };
+}
+// How far two outlines are apart in size and shape, as a share of the size,
+// whichever way round the phone was held.
+function ringGap(a,b){
+ const n=a.length,mean=(a.reduce((x,y)=>x+y,0)+b.reduce((x,y)=>x+y,0))/(2*n);let best=Infinity;
+ for(let k=0;k<2*n;k++){
+  let sum=0;
+  for(let j=0;j<n;j++){const q=(j+(k>>1))%n,v=k%2?(b[q]+b[(q+1)%n])/2:b[q];sum+=(a[j]-v)**2}
+  best=Math.min(best,Math.sqrt(sum/n)/mean)
+ }
+ return best
 }
 function compareBurst(rows,volume) {
  const fail=reason=>({ok:false,reason});

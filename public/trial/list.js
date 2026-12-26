@@ -236,8 +236,10 @@ function fillForm(form,rows,head,skips=[]){
 
 const listPref='sandpatch.list.v1',listStore='patchForm';
 async function formStore(value){
+ // As bytes: a Private tab does not store files.
+ if(value)value={name:value.name,bytes:await value.file.arrayBuffer()};
  const tx=await storeTx('drafts',value?'readwrite':'readonly');
- return new Promise((ok,bad)=>{const tab=tx.objectStore('drafts'),r=value?tab.put(value,listStore):tab.get(listStore);tx.oncomplete=()=>ok(r.result);tx.onabort=tx.onerror=()=>bad(tx.error)})
+ return new Promise((ok,bad)=>{const tab=tx.objectStore('drafts'),r=value?tab.put(value,listStore):tab.get(listStore);tx.oncomplete=()=>ok(!value&&r.result?.bytes?{name:r.result.name,file:new Blob([r.result.bytes])}:r.result);tx.onabort=tx.onerror=()=>bad(tx.error)})
 }
 function listSettings(){try{return JSON.parse(pref(listPref))||{}}catch{return {}}}
 // What the form's heading needs for one road: what was used for it last time,
@@ -250,7 +252,7 @@ const listSkips=r=>{const key=JSON.parse(jobKey(r[0]));return routeSkips().filte
 async function patchList(){
  modal('My patch list','<p id="listWait" role="status">Reading saved tests…</p>');
  const wait=$('listWait');let saved,groups;
- try{[saved,groups]=[await formStore(),jobGroups((await storeData('getAll')).filter(r=>values(r.m).depth))]}catch{wait.textContent='Cannot read saved records. Check device storage.';return}
+ try{[saved,groups]=[await formStore(),jobGroups((await allRows()).filter(r=>values(r.m).depth))]}catch{wait.textContent='Cannot read saved records. Check device storage.';return}
  if(!$('modal').open||wait!==$('listWait'))return;
  const file='<input type="file" id="listInput" hidden><p id="listError" class="fieldWarn" role="alert"></p>';
  const choose=()=>{$('listInput').onchange=async()=>{

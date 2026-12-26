@@ -78,8 +78,8 @@ function syncExcel(){
  if(typeof routeRefresh==='function')routeRefresh();
  if($('zipLog')&&$('zipHome'))$('zipLog').disabled=$('zipHome').disabled=!live.length;
  $('xlsx').disabled=$('excelHome').disabled=!workbook;$('listLog').disabled=$('listHome').disabled=!live.some(r=>values(r.m).depth);
- $('dbState').textContent=!live.length?'No saved tests on this device.':live.length+' saved · '+(unbackedCount()?unbackedCount()+' not backed up':'All backed up');
+ $('dbState').textContent=!live.length?'No saved tests on this device.':live.length-keptUnsafe()+' saved · '+(keptUnsafe()?keptUnsafe()+' NOT stored · ':'')+(unbackedCount()?unbackedCount()+' not backed up':'All backed up');
  if(live.length)protectStorage();fieldStatus();
 }
-async function refreshBook(){records=(await storeData('getAll')).sort((a,b)=>b.time-a.time);syncExcel()}
+async function refreshBook(){records=(await allRows()).sort((a,b)=>b.time-a.time);syncExcel()}
 for(const id of ['xlsx','excelHome'])on(id,()=>{if(workbook)try{offerFile(workbook(),'.xlsx','Excel ready','All saved tests on this phone.')}catch{toast('Excel unavailable. Save a device backup.')}});

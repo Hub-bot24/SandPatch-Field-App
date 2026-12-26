@@ -15,7 +15,7 @@ const now=()=>{let d=new Date();return new Date(d.getTime()-d.getTimezoneOffset(
 const format=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—', cp=o=>JSON.parse(JSON.stringify(o)), show=p=>[(p[0]-view.x)*view.k+cw/2,(p[1]-view.y)*view.k+ch/2],source=p=>[clamp((p[0]-cw/2)/view.k+view.x,0,img.width),clamp((p[1]-ch/2)/view.k+view.y,0,img.height)];
 // Shown on the retake screen and kept with every photo, so a report from site
 // says which version it came from. Change it with every version put online.
-const APP_VERSION='26 Dec, 3';
+const APP_VERSION='27 Dec, 1';
 const persist=(k,v)=>{try{localStorage.setItem('trial:'+k,v)}catch{}},pref=k=>{try{return localStorage.getItem('trial:'+k)||''}catch{return ''}};
 function newState(name,sample){return {name,sample,vol:50,mm:100,manual:[null,null,null,null],tag:null,scale:null,ready:false,gps:null,position:'',lanes:2,centreLane:false,left:false,right:false,mixed:false,weak:[],axes:[],checked:false,mode:'auto',auto:false}}
 function snapshot(){historyStack.push(cp(m));if(historyStack.length>30)historyStack.shift();dirty=true;m.checked=false}
@@ -172,11 +172,11 @@ function acceptFile(photo,sourceType,saved,series=null){
  if(!saved)stoneSync();
  const seq=++loadSeq;$('locate').disabled=false;
  busy=true;showWork();$('loading').hidden=false;
- let im=new Image(),url=URL.createObjectURL(photo);
+ let im=new Image(),url=URL.createObjectURL(photo),remade=false;
  im.onload=async()=>{
  try{
  if(seq!==loadSeq)return;
- let gps=saved?null:gpsFromJPEG(await photo.slice(0,1024*1024).arrayBuffer());
+ let gps=saved?null:gpsFromJPEG((await photoRead(photo)).slice(0,1024*1024));
  let last=m;$('work').classList.remove('starting');
  img=im;blob=photo;
  setBackdrop(im);lift=false;$('light').classList.remove('lit');historyStack=[];active=0;hidden=false;stopScale();recordId=saved?.id||null;dirty=sourceType==='draft'||!saved&&sourceType!=='sample';
@@ -218,7 +218,10 @@ function acceptFile(photo,sourceType,saved,series=null){
  }catch(e){toast('Unable to analyse this image. Try a smaller JPEG.');console.error(e)}
  finally{busy=false;$('loading').hidden=true;URL.revokeObjectURL(url)}
  };
- im.onerror=()=>{URL.revokeObjectURL(url);busy=false;$('loading').hidden=true;toast('Photo unsupported. Try JPEG or PNG.')};im.src=url
+ im.onerror=()=>{URL.revokeObjectURL(url);
+  // The file may be gone while its bytes are still here.
+  if(!remade&&photoBytes.has(photo)){remade=true;photo=photoMade(photoBytes.get(photo),photo.type);im.src=url=URL.createObjectURL(photo);return}
+  busy=false;$('loading').hidden=true;toast('Photo unsupported. Try JPEG or PNG.')};im.src=url
 }
 function replace(fn){if(dirty&&!m.sample)confirmM('Replace unsaved test?','The current changes will be lost.','Replace',()=>{draftClear();fn()});else fn()}
 function example(){fetch('field.jpg').then(r=>r.blob()).then(b=>acceptFile(b,'sample')).catch(()=>toast('Example unavailable. Import a photograph.'))}
@@ -394,32 +397,49 @@ on('user',()=>{modal('Field preferences','<label>Tester name<input id="operator"
 function initials(){$('user').textContent=pref('tester').trim().split(/\s+/).map(x=>x.charAt(0)).slice(0,2).join('').toUpperCase()||'?'}
 on('guide',()=>openFrame());
 on('storage',()=>modal('On this device','<p>This private app processes photos in your browser. Saved tests and original photos remain in this browser on this device. Clearing site data can remove them.</p><p>Use the test register to export CSV readings and print individual reports. Keep your original photos separately.</p>'));
-// iOS can drop an open database after the app has been in the background.
-// Every use goes through storeTx, which reopens a lost connection.
-function dbOpen(){return new Promise((ok,bad)=>{let req=indexedDB.open('sandpatch-trial-v1',2);
+// iOS can drop an open database, most often after the app has been in the
+// background. Safari then refuses to open it again from the same page, but does
+// so from a new frame inside it. Every use goes through storeTx, which checks
+// the connection first and makes a new one if it is lost.
+const within=(work,ms)=>{let timer;return Promise.race([work,new Promise((_,bad)=>{timer=setTimeout(()=>bad(Object.assign(Error('Storage did not answer'),{name:'TimeoutError'})),ms)})]).finally(()=>clearTimeout(timer))};
+let dbHome=window,dbLost=false;
+function dbFrame(){const f=document.createElement('iframe');f.hidden=true;f.title='Storage';document.body.append(f);return f.contentWindow}
+function dbOpen(){return new Promise((ok,bad)=>{let req=dbHome.indexedDB.open('sandpatch-trial-v1',2);
  req.onupgradeneeded=()=>{for(const [name,options] of [['tests',{keyPath:'id'}],['drafts',{}]])if(!req.result.objectStoreNames.contains(name))req.result.createObjectStore(name,options)};
- req.onsuccess=()=>{const live=req.result,drop=()=>{if(db===live)db=null};live.onclose=drop;live.onversionchange=()=>{live.close();drop()};ok(live)};req.onerror=()=>bad(req.error)})}
+ req.onsuccess=()=>{const live=req.result,drop=()=>{if(db===live){db=null;dbLost=true}};live.onclose=drop;live.onversionchange=()=>{live.close();drop()};ok(live)};req.onerror=()=>bad(req.error)})}
 async function storeTx(store,mode){
- if(!db)db=await dbOpen();
- try{return db.transaction(store,mode)}
- catch{db=null;db=await dbOpen();return db.transaction(store,mode)}
+ for(let n=0;;n++){
+  let live=db;
+  try{
+   if(!live){if(n>1)dbHome=dbFrame();live=await within(dbOpen(),6000);db=live}
+   await within(new Promise((ok,bad)=>{const tx=live.transaction('tests');tx.objectStore('tests').count('');tx.oncomplete=ok;tx.onabort=tx.onerror=()=>bad(tx.error)}),8000);
+   // Photos read before the loss can no longer be opened: read the list again.
+   if(dbLost){dbLost=false;setTimeout(()=>refreshBook().catch(()=>{}),0)}
+   return live.transaction(store,mode)
+  }catch(e){
+   if(live&&db===live){db=null;dbLost=true;try{live.close()}catch{}}
+   if(n>2)throw e
+  }
+ }
 }
 async function storeData(action,arg,again=true){
  const tx=await storeTx('tests',action==='getAll'||action==='get'?'readonly':'readwrite');
- try{return await new Promise((ok,bad)=>{let tab=tx.objectStore('tests'),r=action==='getAll'?tab.getAll():tab[action](arg);
- tx.oncomplete=()=>ok(r.result);tx.onabort=tx.onerror=()=>bad(tx.error||r.error)})
+ try{const out=await within(new Promise((ok,bad)=>{let tab=tx.objectStore('tests'),r=action==='getAll'?tab.getAll():tab[action](arg);
+ tx.oncomplete=()=>ok(r.result);tx.onabort=tx.onerror=()=>bad(r.error||tx.error)}),action==='getAll'?60000:20000);
+ return action==='getAll'?out.map(photoOpen):action==='get'?photoOpen(out):out
  }catch(e){
-  if(!again||!['UnknownError','InvalidStateError','AbortError'].includes(e?.name))throw e;
+  if(!again||!['UnknownError','InvalidStateError','AbortError','TimeoutError'].includes(e?.name))throw e;
   db=null;return storeData(action,arg,false)
  }
 }
 // The test being worked on is kept as a draft in case iOS closes the app.
 let draftTimer=0,draftChain=Promise.resolve();
 function draftWrite(value){
- draftChain=draftChain.catch(()=>{}).then(async()=>{
+ const write=async v=>{
   const tx=await storeTx('drafts','readwrite');
-  await new Promise((ok,bad)=>{const tab=tx.objectStore('drafts');value?tab.put(value,'current'):tab.delete('current');tx.oncomplete=ok;tx.onabort=tx.onerror=()=>bad(tx.error)})
- });
+  await new Promise((ok,bad)=>{const tab=tx.objectStore('drafts');v?tab.put(v,'current'):tab.delete('current');tx.oncomplete=ok;tx.onabort=tx.onerror=()=>bad(tx.error)})
+ };
+ draftChain=draftChain.catch(()=>{}).then(()=>value?photoWrite(value,write):write(null));
  return draftChain
 }
 function draftSave(){
@@ -440,7 +460,7 @@ async function draftHold(){
   const tab=tx.objectStore('drafts'),kept=tab.get(draftKept),current=tab.get('current');let found=null;
   current.onsuccess=()=>{
    found=kept.result||null;
-   if(!found&&current.result?.blob?.size){found=current.result;tab.put(found,draftKept);tab.delete('current')}
+   if(!found&&photoSize(current.result)){found=current.result;tab.put(found,draftKept);tab.delete('current')}
   };
   tx.oncomplete=()=>ok(found);tx.onabort=tx.onerror=()=>bad(tx.error)
  })
@@ -453,7 +473,7 @@ async function draftRelease(open){
  keptDraft=await new Promise((ok,bad)=>{
   const tab=tx.objectStore('drafts'),current=tab.get('current');let next=null;
   current.onsuccess=()=>{
-   next=current.result?.blob?.size?current.result:null;
+   next=photoSize(current.result)?current.result:null;
    if(next)tab.put(next,draftKept);else tab.delete(draftKept);
    if(open)tab.put(keptDraft,'current');else tab.delete('current')
   };
@@ -466,7 +486,7 @@ async function draftRecover(){
  fieldStatus();draftOffer()
 }
 function draftOffer(){
- const d=keptDraft;
+ const d=photoOpen(keptDraft);
  if(!d?.blob?.size||!m?.welcome||busy||captureSession)return;
  modal('Unsaved test found','<p>SandPatch closed before this test was saved'+(d.at?' ('+esc(new Date(d.at).toLocaleString('en-AU',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}))+')':'')+'.</p><p><b>'+esc([d.fields.road,d.m.position].filter(Boolean).join(' · ')||'No position recorded')+'</b></p><div class="actions"><button class="btn primary" id="draftOpen">Open it</button><button class="btn" id="draftDrop">Discard</button></div>');
  on('draftOpen',async()=>{closeM();try{await draftRelease(true)}catch{return toast('Could not open it. Close the app, open it again and retry.')}acceptFile(d.blob,'draft',d)});
@@ -488,7 +508,7 @@ function renderLog(){
 }
 async function openLog(){
  $('work').hidden=true;$('log').hidden=false;$('register').classList.add('on');$('analyse').classList.remove('on');$('query').value='';window.scrollTo(0,0);
- try{records=(await storeData('getAll')).sort((a,b)=>b.time-a.time);syncExcel();logShown=60;renderLog()}catch{$('rows').textContent='Browser storage unavailable. Check privacy and storage settings.'}
+ try{records=(await allRows()).sort((a,b)=>b.time-a.time);syncExcel();logShown=60;renderLog()}catch{$('rows').textContent='Browser storage unavailable. Check privacy and storage settings.'}
 }
 on('register',openLog);$('query').oninput=()=>{clearTimeout(logTimer);logTimer=setTimeout(()=>{logShown=60;renderLog()},180)};
 function dataRow(r){
