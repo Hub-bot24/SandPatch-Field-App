@@ -10,7 +10,7 @@ function burstSample(scan) {
  const ok = ds?.length === 4 && ds.every(d => Number.isFinite(d) && d>0);
  return { ds:ok?ds:null, compact:!!scan.frame.compact, mixed:scan.mixed,
   reason:!scan.frame.valid?scan.frame.issue:!scan.good?(scan.cut?'cut':scan.glare?'bright':'shape'):!ok?'edge':'ok',
-  weak:scan.weak, residual:scan.frame.residual, ...(scan.burnt?{burnt:scan.burnt}:{}) };
+  weak:scan.weak, ...(scan.over?.length?{over:scan.over}:{}), residual:scan.frame.residual, ...(scan.burnt?{burnt:scan.burnt}:{}) };
 }
 function compareBurst(rows,volume) {
  const fail=reason=>({ok:false,reason});

@@ -146,7 +146,9 @@ function traceSand(rect,N,inner=0,band=null,white=255,shade=null){
    let level=.5;
    if(guess){
     const e=guess[j],mean=(from,to)=>{let sum=0,n=0;for(let r=Math.round(from);r<to;r++)if(p[r]===p[r]){sum+=p[r];n++}return n>3?sum/n:NaN};
-    const inner=mean(.6*e,.88*e),outer=mean(1.12*e,Math.min(top,1.4*e));
+    const inner=mean(.6*e,.88*e),end=Math.min(top,1.4*e);
+    // Where the photo ends soon after the sand, what road there is will do.
+    const outer=mean(Math.min(1.12*e,Math.max(e+6,end-12)),end);
     split.push(inner-outer>0?inner-outer:0);
     if(inner===inner&&outer===outer)level=(inner+outer)/2
    }
@@ -205,7 +207,7 @@ function aboutMiddle(t){
  return out
 }
 // Limits set on simulated seals, then checked on patches they were not set on.
-const edgeLimits={linear:true,burnt:1,split:.45,contrast:.3,grain:.05,rough:.065,bump:.2,dent:.1,weakRays:14};
+const edgeLimits={linear:true,burnt:1,split:.45,contrast:.3,pale:.25,grain:.05,rough:.065,bump:.2,dent:.1,alike:.55,weakRays:14};
 // Average change between points 2 mm apart in a band around the traced edge.
 // Stone is grainy and sand is smooth, even when the sand is in shade.
 function edgeGrain(rect,N,t,from,to){
@@ -222,21 +224,62 @@ function edgeGrain(rect,N,t,from,to){
 }
 // Directions where something lies over the sand edge, such as a dark boot. It
 // looks like road, so the edge is traced around it and the patch reads small.
-// A real edge follows a smooth oval closely (within 4% of the radius on the
-// real patches), while a boot pushes a broad dent into it. The oval is fitted
-// again without the rays that stray from it, so the dent cannot pull it in.
-function coveredRays(t){
+// It leaves a broad dent in an otherwise smooth oval. A ragged patch has such
+// dents of its own (13% of the radius on a real one), so a dent only counts
+// when the ground in it does not look like the road beside the rest of the
+// sand: a boot, a hand or cloth is much darker or lighter, or far smoother.
+// The oval is fitted again without the rays that stray from it, so the dent
+// cannot pull it in.
+function coveredRays(t,rect,N,dim=null){
  const n=t.radius.length,terms=j=>{const a=j*2*Math.PI/n;return [1,Math.cos(a),Math.sin(a),Math.cos(2*a),Math.sin(2*a)]};
  const even=t.radius.map((_,j)=>med([-4,-3,-2,-1,0,1,2,3,4].map(k=>t.radius[(j+k+n)%n])));
- let use=t.skip.map(v=>!v),off=null;
+ let use=t.skip.map(v=>!v),off=null,oval=null;
  for(let round=0;round<6;round++){
   const M=Array.from({length:5},()=>Array(6).fill(0));let used=0;
   for(let j=0;j<n;j++){if(!use[j])continue;used++;const row=terms(j);for(let a=0;a<5;a++){for(let b=0;b<5;b++)M[a][b]+=row[a]*row[b];M[a][5]+=row[a]*even[j]}}
   const fit=used>=n/2?solve(M):null;if(!fit||!(fit[0]>0))break;
-  off=even.map((v,j)=>v/terms(j).reduce((sum,x,a)=>sum+x*fit[a],0)-1);
+  oval=even.map((_,j)=>terms(j).reduce((sum,x,a)=>sum+x*fit[a],0));
+  off=even.map((v,j)=>v/oval[j]-1);
   use=off.map((v,j)=>!t.skip[j]&&Math.abs(v)<.06)
  }
- return t.radius.map((_,j)=>!!off&&!t.skip[j]&&off[j]<-edgeLimits.dent)
+ const covered=t.radius.map(()=>false);
+ if(!off)return covered;
+ const deep=off.map((v,j)=>!t.skip[j]&&v<-edgeLimits.dent);
+ if(!deep.some(Boolean))return covered;
+ // Brightness (in linear light) and grain of the ground outside the edge.
+ const ground=(rays,to)=>{
+  const levels=[];let grain=0,pairs=0,shade=0;
+  const at=(j,r)=>{
+   const a=j*2*Math.PI/n,x=Math.round(t.center[0]+r*Math.cos(a)),y=Math.round(t.center[1]+r*Math.sin(a)),i=y*N+x;
+   if(x<0||y<0||x>=N||y>=N||rect[4*i+3]!==255)return null;
+   return [[0,1,1,2].reduce((sum,c)=>sum+255*(rect[4*i+c]/255)**2.2/4,0),dim?dim[i]:0]
+  };
+  for(const j of rays)for(let r=even[j]*1.03;r<to(j);r+=2){
+   const a=at(j,r),b=at(j,r+4);if(!a)continue;
+   levels.push(a[0]);shade+=a[1];
+   if(b){grain+=Math.abs(a[0]-b[0])/(a[0]+b[0]+8);pairs++}
+  }
+  return levels.length<40||!pairs?null:{level:med(levels),grain:grain/pairs,shade:shade/levels.length}
+ };
+ const road=[];
+ for(let s=0;s<n;s+=6){
+  const rays=Array.from({length:18},(_,k)=>(s+k)%n);
+  if(rays.some(j=>t.skip[j]||off[j]<-.06))continue;
+  const seen=ground(rays,j=>even[j]*1.03+20);if(seen)road.push(seen)
+ }
+ for(let s=0;s<n;s++){
+  if(!deep[s]||covered[s])continue;
+  let a=s,b=s;while(off[(a-1+n)%n]<-.06&&s-a<n/2)a--;while(off[(b+1)%n]<-.06&&b-s<n/2)b++;
+  const rays=[];for(let k=a;k<=b;k++)rays.push((k+n)%n);
+  const here=ground(rays,j=>Math.max(oval[j],even[j]*1.03+8)),dark=here&&here.shade>.1;
+  // Road in hard shadow has lost most of its grain: judge it by its like, and
+  // never let a very deep dent pass there.
+  const like=here?road.filter(r=>r.shade>.1===dark):[];
+  const bare=like.length>1&&!(dark&&rays.some(j=>off[j]<-2*edgeLimits.dent))&&
+   here.level>edgeLimits.alike*med(like.map(r=>r.level))&&here.level<med(like.map(r=>r.level))/edgeLimits.alike&&here.grain>.7*med(like.map(r=>r.grain));
+  if(!bare)for(const j of rays)covered[j]=true
+ }
+ return covered
 }
 function measureSand(rect,N,hole=0,band=null,dim=null,white=255,evened=false){
  const t=traceSand(rect,N,hole,band,white,evened?dim:null),none={center:[N/2,N/2],base:N*.3,good:false,mixed:false,coverage:0,spread:1,cut:false,weak:[0,1,2,3,4,5,6,7],
@@ -261,8 +304,8 @@ function measureSand(rect,N,hole=0,band=null,dim=null,white=255,evened=false){
  // cannot be made there; the contrast tests still apply.
  // Nor where the shadow's own edge crosses: half-lit road is smoothed too.
  const shaded=t.radius.map((_,j)=>dimmed[j][0]<.3&&dimmed[j][1]<.1&&outer[j]<Math.max(edgeLimits.grain,1.6*inner[j]));
- const poor=t.radius.map((_,j)=>!t.skip[j]&&(shaded[j]||t.split[j]<edgeLimits.split||(t.sand[j]-t.stone[j])/(t.sand[j]+10)<edgeLimits.contrast||Math.abs(off[j])>edgeLimits.bump));
- const covered=coveredRays(t);
+ const poor=t.radius.map((_,j)=>!t.skip[j]&&(shaded[j]||t.split[j]<edgeLimits.split||(t.sand[j]-t.stone[j])/(t.sand[j]+10)<(hole?edgeLimits.pale:edgeLimits.contrast)||Math.abs(off[j])>edgeLimits.bump));
+ const covered=coveredRays(t,rect,N,dim);
  // Turn the four diameters so the tube's shadow falls half-way between two.
  let turn=0,span=6;
  if(t.skip.some(Boolean)){
@@ -279,11 +322,12 @@ function measureSand(rect,N,hole=0,band=null,dim=null,white=255,evened=false){
   const fit=used>=n/2?solve(M):null;
   if(fit)oval=j=>terms(j).reduce((sum,v,a)=>sum+v*fit[a],0)
  }
- const weak=[],axes=[0,1,2,3].map(j=>[0,1].map(k=>{
+ const weak=[],over=[],axes=[0,1,2,3].map(j=>[0,1].map(k=>{
   // Each end is the average edge over 12 degrees either side.
   let sum=0,bad=0,under=false;const mid=Math.round(turn+j*n/8+k*n/2);
   for(let i=-span;i<=span;i++){const q=(mid+i+n)%n;sum+=t.skip[q]&&oval?oval(q):t.radius[q];bad+=poor[q]||t.skip[q]&&!oval;under||=covered[q]}
   if(under||bad>span/2)weak.push(2*j+k);
+  if(under)over.push(2*j+k);
   return polar(t.center,sum/(2*span+1),angle(mid))
  }));
  const levels=t.sand.slice().sort((a,b)=>a-b),bad=poor.filter(Boolean).length;
@@ -293,7 +337,7 @@ function measureSand(rect,N,hole=0,band=null,dim=null,white=255,evened=false){
   const p=polar(t.center,r,angle(j)),q=polar(t.center,r+4,angle(j)).map(Math.round);
   return Math.min(...p,N-p[0],N-p[1])<8||q[0]>=0&&q[1]>=0&&q[0]<N&&q[1]<N&&rect[4*(q[1]*N+q[0])+3]===0
  });
- return {center:t.center,base,axes,weak,cut,coverage:1-bad/n,spread:rough,edges:[],outline:t,
+ return {center:t.center,base,axes,weak,over,cut,coverage:1-bad/n,spread:rough,edges:[],outline:t,
   mixed:levels[Math.floor(n*.1)]<levels[Math.floor(n*.9)]*.72,
   good:rough<=edgeLimits.rough&&bad<=edgeLimits.weakRays&&!cut}
 }
@@ -325,8 +369,9 @@ function evenShade(rect,before,dim,N,t,inner){
 }
 // White sand may burn out completely, as long as the road beside it has not.
 // Once more than this share of the road is plain white too, the edge reads wide.
-// The real photos made 3 times brighter have up to 10%, made 4 times 13 to 18%.
-const photoLimits={burnt:.12};
+// The real photos made 3 times brighter have up to 10%, made 4 times 13 to 18%
+// and are then up to 1.6% wide. A paler road (26 December) gets there sooner.
+const photoLimits={burnt:.18};
 // How bright sand really was, from how much of it the camera burnt out to
 // white (255 is full white). Sand is never one even shade, so the share that is
 // burnt out grows with the exposure. Set on the real photos made 1 to 4 times
@@ -409,7 +454,9 @@ function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
  // Opposite sums of squared inverse diameters must approximately agree.
  const inverse=result.axes.map(pair=>1/dist(...pair)**2);
  const a=inverse[0]+inverse[2],b=inverse[1]+inverse[3];
- if(!Number.isFinite(a+b)||2*Math.abs(a-b)/(a+b)>.09)result.good=false;
+ // It depends on how the phone is turned, so where the whole outline was
+ // checked as well, a little more is let through.
+ if(!Number.isFinite(a+b)||2*Math.abs(a-b)/(a+b)>(hidden?.11:.09))result.good=false;
  result.axes=result.axes.map(axis=>axis.map(fromPixel));
  return {...result,frame}
 }

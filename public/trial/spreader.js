@@ -15,7 +15,7 @@
 //     light. In the stored photo values, blur moves a half-way edge towards
 //     the dark side, which makes the base read small and the sand read big.
 const spreaderDefaults={pad:75.1,disc:75.1,base:8.4,height:74,tube:34.2};
-const spreaderLimits={view:10,aim:6,rms:.16,refit:.12,metal:225,support:.45,gap:130,minRadius:45,lens:.601};
+const spreaderLimits={view:10,aim:6,rms:.16,half:.09,loose:.12,rim:.9,refit:.12,metal:225,support:.45,gap:130,minRadius:45,lens:.601};
 const LINEAR=(()=>{const t=new Float32Array(256);for(let i=0;i<256;i++)t[i]=255*Math.pow(i/255,2.2);return t})();
 function linearGray(data,w,h){
  const g=new Float32Array(w*h);
@@ -261,7 +261,12 @@ function ringOf(steps,cx,cy,r0,rays){
 }
 // Top of the tube: its outer edge and the edge of its hole are circles about
 // one centre, so both vote for the same point whatever their brightness.
-function tubeTop(lin,w,h,e,need=22){
+// `even` brings each part of the spreader up by itself, for a shadow's edge
+// running across it: the shaded half of the ring is far too faint otherwise.
+// `size` is the radius the tube's outer edge should have for a phone at this
+// height, as a share of the base's; other rings, inside the tube or on the
+// base, are not looked at.
+function tubeTop(lin,w,h,e,need=22,even=false,size=0){
  const R=e.major,half=Math.ceil(R*1.28),x0=Math.round(e.cx)-half,y0=Math.round(e.cy)-half,N=2*half+1;
  if(x0<2||y0<2||x0+N>w-2||y0+N>h-2)return null;
  const g=new Float32Array(N*N);
@@ -270,8 +275,20 @@ function tubeTop(lin,w,h,e,need=22){
  // to what it shows in the open, so the same tests apply.
  const tops=[];for(let y=0;y<N;y+=2)for(let x=0;x<N;x+=2)if(Math.hypot(x-half,y-half)<R*.8)tops.push(g[y*N+x]);
  tops.sort((a,b)=>a-b);const level=tops[Math.floor(tops.length*.97)],lift=clamp(spreaderLimits.metal/(level+1),1,8);
- if(lift>1)for(let i=0;i<g.length;i++)g[i]*=lift;
- const s=blur(g,N,N,1),votes=new Float32Array(N*N),low=Math.round(R*.34),high=Math.round(R*.68),edges=[];
+ if(even){
+  // The brightest metal in each cell, spread smoothly between the cells.
+  const C=Math.max(6,Math.round(R*.2)),n=Math.ceil(N/C)+1,cells=new Float32Array(n*n);
+  for(let v=0;v<n;v++)for(let u=0;u<n;u++){
+   const seen=[];for(let y=Math.max(0,(v-1)*C);y<Math.min(N,(v+1)*C);y+=2)for(let x=Math.max(0,(u-1)*C);x<Math.min(N,(u+1)*C);x+=2)if(Math.hypot(x-half,y-half)<R*.95)seen.push(g[y*N+x]);
+   seen.sort((a,b)=>a-b);cells[v*n+u]=seen.length?seen[Math.floor(seen.length*.95)]:level
+  }
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+   const u=x/C,v=y/C,a=Math.floor(u),b=Math.floor(v),p=u-a,q=v-b,k=b*n+a;
+   const top=(cells[k]*(1-p)+cells[k+1]*p)*(1-q)+(cells[k+n]*(1-p)+cells[k+n+1]*p)*q;
+   g[y*N+x]=Math.min(255,g[y*N+x]*clamp(spreaderLimits.metal/(top+1),1,12))
+  }
+ }else if(lift>1)for(let i=0;i<g.length;i++)g[i]*=lift;
+ const s=blur(g,N,N,1),votes=new Float32Array(N*N),low=Math.round(R*(size?size*.78:.34)),high=Math.round(R*(size?size*1.08:.68)),edges=[];
  for(let y=2;y<N-2;y++)for(let x=2;x<N-2;x++){
   if(Math.hypot(x-half,y-half)>R*1.26)continue;
   const i=y*N+x,gx=s[i+1]-s[i-1],gy=s[i+N]-s[i-N],m=Math.hypot(gx,gy);
@@ -280,6 +297,7 @@ function tubeTop(lin,w,h,e,need=22){
   // The base's own outline is not the tube.
   if(d>R*.88&&d<R*1.14&&Math.abs(dx*ux+dy*uy)>d*.9)continue;
   edges.push([x,y,ux,uy,k]);
+  if(R>90&&x+y&1)continue;
   for(let r=low;r<=high;r++)for(const sign of [-1,1]){
    const cx=Math.round(x+sign*ux*r),cy=Math.round(y+sign*uy*r);
    if(cx>=0&&cy>=0&&cx<N&&cy<N)votes[cy*N+cx]+=k/r
@@ -406,9 +424,10 @@ function spreaderFrame(data,w,h,dims){
  // Rings inside the base (the tube, its hole, sand lying on the disc) can
  // look like a smaller base, but only the real one has nothing wider.
  let best=null,worst=null;
- const search=lin=>{
+ const rings=[],rims=[],leaning=[];
+ const search=(lin,seeds=spreaderCandidates(lin,w,h))=>{
  const at=sampler(lin,w,h),tried=[];
- for(const [cx,cy,r0] of spreaderCandidates(lin,w,h)){
+ for(const [cx,cy,r0] of seeds){
   if(tried.some(t=>Math.hypot(t[0]-cx,t[1]-cy)<r0*.12&&Math.abs(t[2]-r0)<r0*.12))continue;
   tried.push([cx,cy,r0]);
   const first=roughOutline(outlineSteps(at,cx,cy,r0,rays),cx,cy,r0,rays);
@@ -416,11 +435,21 @@ function spreaderFrame(data,w,h,dims){
   // Take the steps again about the fitted centre, so the rays are even.
   const size=(first.major+first.minor)/2,steps=outlineSteps(at,first.cx,first.cy,size,rays),e=roughOutline(steps,first.cx,first.cy,size,rays);
   if(!e||e.minor/e.major<.94)continue;
+  rings.push(e);
   const point=[e.cx,e.cy],note=(issue,extra)=>{const rank=issue==='angle'?1:0;if(!worst||rank>worst.rank||rank===worst.rank&&e.major>worst.size)worst={size:e.major,rank,out:fail(issue,{points:[point],...extra})}};
   if(e.major<spreaderLimits.minRadius*Math.min(1,Math.min(w,h)/1440)){note('far');continue}
   if(Math.min(e.cx,e.cy,w-e.cx,h-e.cy)<e.major*1.3){note('offCentre');continue}
   // In hard shadow the shaded half of the ring is faint, so half a ring will do.
-  const rim=tubeTop(raw,w,h,e,lit?18:22);
+  // Read twice, as taken and with each part of the metal brought up by itself;
+  // the ring seen in more directions counts.
+  const height=spreaderLimits.lens*Math.hypot(w,h)*(dims.disc||dims.pad)/2/e.major,ringSize=dims.tube/(dims.disc||dims.pad)*height/Math.max(60,height-dims.height);
+  const same=rims.find(o=>Math.hypot(o.e.cx-e.cx,o.e.cy-e.cy)<1.5&&Math.abs(o.e.major-e.major)<2);
+  let rim=same?.rim;
+  if(!same){
+   rim=tubeTop(raw,w,h,e,lit?18:22,true,ringSize);
+   if(!(rim?.support>=.9)){const plain=tubeTop(raw,w,h,e,lit?18:22,false,ringSize);if(!rim||plain&&plain.support>rim.support)rim=plain}
+   rims.push({e,rim})
+  }
   if(!rim){note('noTube');continue}
   const shade=shadowSide(at,e);let pose=spreaderPose(steps,rim,e,w,h,dims,rays,shade);
   if(shade===null&&!pose.issue&&pose.rms>spreaderLimits.refit){
@@ -433,7 +462,14 @@ function spreaderFrame(data,w,h,dims){
   }
   if(pose.issue){note(pose.issue);continue}
   const info={shadow:shade,view:pose.view,rms:pose.rms,support:pose.support,gap:pose.gap,distance:pose.distance,outline:e.major,rim:[rim.x,rim.y]};
-  if(pose.view>spreaderLimits.view){note('angle',info);continue}
+  // Half a ring that fits poorly is the tube with the metal around it, not
+  // the base: the real base, half in shade, still fits within .06 mm.
+  if(pose.gap>140&&pose.rms>spreaderLimits.half){note('angle',{...info,rim:null});continue}
+  // On a leaning view the tube and the metal around it can fit as well as a
+  // base does. With part of the ring missing, the top of the tube has to be
+  // seen all the way round: in real half-shade it is, inside the tube it is not.
+  if(pose.gap>60&&rim.support<spreaderLimits.rim){note('angle',{...info,rim:null});continue}
+  if(pose.view>spreaderLimits.view){if(pose.rms<spreaderLimits.loose&&pose.gap<=60)leaning.push(e);note('angle',info);continue}
   // A poor fit on a leaning view is put down to the lean first.
   if(pose.rms>spreaderLimits.rms||pose.support<spreaderLimits.support||pose.gap>(pose.shaded?230:spreaderLimits.gap)){note(pose.view>spreaderLimits.aim?'angle':'outline',info);continue}
   if(!best||e.major>best.e.major)best={e,pose,info,point}
@@ -442,9 +478,26 @@ function spreaderFrame(data,w,h,dims){
  // With a hard shadow the base is looked for in the evened-out copy first,
  // then in the photo as taken: each loses the outline in different places.
  search(lit?linearGray(data,w,h):raw);
- // Beside burnt-out sand the evened-out copy can lose the base and keep only
- // the tube, so both are searched and the widest outline is taken.
- if(lit&&(!best||lit.burnt))search(raw);
+ // Either copy can lose the base and keep only the tube, so both are searched
+ // and the widest outline is taken.
+ if(lit)search(raw);
+ // Only the tube was found, or perhaps only the tube: the base is the wider ring around it, up to half
+ // its own radius to one side on a leaning view.
+ // A ring that passes but fits loosely may still be the tube, so the wider one
+ // is looked for then too.
+ if(!best||best.pose.rms>spreaderLimits.half||best.pose.gap>60){
+  const seeds=[];
+  for(const e of rings.filter((e,i)=>(!best||e===best.e)&&e.major>40&&rings.findIndex(o=>Math.hypot(o.cx-e.cx,o.cy-e.cy)<8&&Math.abs(o.major-e.major)<8)===i).slice(0,3)){
+   const r=e.major*1.6;seeds.push([e.cx,e.cy,r]);
+   for(let j=0;j<8;j++)seeds.push([e.cx+.4*r*Math.cos(j*Math.PI/4),e.cy+.4*r*Math.sin(j*Math.PI/4),r])
+  }
+  if(seeds.length)search(raw,seeds)
+ }
+ // A wider base seen at too much of a lean means the smaller ring is its tube.
+ if(best&&leaning.some(e=>e.major>1.25*best.e.major&&Math.hypot(e.cx-best.e.cx,e.cy-best.e.cy)<.6*e.major))return fail('angle',{points:[best.point],...best.info,rim:null});
+ // A loose fit with a gap in it is not trusted: a small part of the tube and
+ // its shadow can pass for the base and give a size half as wide again.
+ if(best&&best.pose.rms>spreaderLimits.loose&&best.pose.gap>60)return fail('outline',{points:[best.point],...best.info});
  if(!best)return worst?worst.out:fail('noSpreader');
  const {pose,info,point}=best;
  // Flat axes on the sand, lined up with the photo.
@@ -483,7 +536,7 @@ function spreaderAim(data,w,h,dims){
   // About 25 cm up is enough for most patches. A patch too wide for the photo
   // is caught when the sand is traced, and the phone is then asked higher.
   if(Math.min(w,h)/f.pixelsPerMM<250)return {ready:false,at,text:'Lift the phone higher'};
-  if(f.view>spreaderLimits.aim)return {ready:false,at,text:'Move over the tube'+way()};
+  if(f.view>spreaderLimits.aim)return {ready:false,usable:f.view<spreaderLimits.view-1,at,text:'Move over the tube'+way()};
   return {ready:true,at,text:'Lined up'}
  }
  const text={far:'Move closer',offCentre:'Bring the spreader to the middle',noTube:'Look straight down the tube',tubeAngle:'Look straight down the tube',
