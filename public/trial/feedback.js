@@ -52,7 +52,11 @@ function failureReason(state){
  const failed=state.burst?.rows.find(x=>!x.ds);
  const gate=failed?.reason||photoGate(state);
  const weak=failed?.weak||state.weak;
- if((gate==='edge'||gate==='shape')&&weak?.length&&weak.length<5)return 'Can\'t see the '+edgeSide(weak[0])+' edge of the sand (D'+(1+Math.floor(weak[0]/2))+'). Clear anything lying on that side and retake.';
+ if((gate==='edge'||gate==='shape')&&weak?.length&&weak.length<5){
+  const over=(failed?.over||[])[0];
+  return over!==undefined?'Something seems to be lying over the '+edgeSide(over)+' edge of the sand (D'+(1+Math.floor(over/2))+').':
+   'The app could not read the '+edgeSide(weak[0])+' edge of the sand (D'+(1+Math.floor(weak[0]/2))+').'
+ }
  return (reasons[gate]||reasons.incomplete)[1]
 }
 function retakeFeedback(){
@@ -61,7 +65,7 @@ function retakeFeedback(){
  pendingPosition=m.position;
  launchScanner(false)
  });
- $('outGPS').textContent='No depth recorded';
+ $('outGPS').textContent='No depth recorded · Version '+APP_VERSION;
  if(++failedShots>=2){
   $('outSecondary').textContent='Type in 4 tape measurements';
   $('outSecondary').onclick=()=>{outcome.close();$('edit').click()}

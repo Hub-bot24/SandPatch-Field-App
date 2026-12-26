@@ -11,7 +11,7 @@ function disposeCamera(s){
 }
 function endCapture(s=captureSession){
  if(!s)return;
- disposeCamera(s);s.cancelled=true;clearInterval(s.aim);if(!s.locator?.shot)s.locator?.finish();s.worker?.terminate();s.worker=null;s.abort?.();s.pool?.forEach(p=>{clearTimeout(p.timer);p.worker.terminate()});s.pool=null;s.live?.good.forEach(g=>{g.canvas.width=0});
+ disposeCamera(s);s.cancelled=true;clearInterval(s.aim);if(!s.locator?.shot)s.locator?.finish();s.worker?.terminate();s.worker=null;s.abort?.();s.pool?.forEach(p=>{clearTimeout(p.timer);p.worker.terminate()});s.pool=null;s.live?.good.forEach(g=>{g.canvas.width=0});if(s.live?.last)s.live.last.canvas.width=0;s.awake?.release?.().catch(()=>{});
  if(captureSession===s){captureSession=null;$('scanner').close()}
 }
 function alive(s){
@@ -63,6 +63,9 @@ async function launchScanner(simulation){
   $('shutter').disabled=false;
   s.track.onmute=()=>{if(s.stream&&!s.taking){$('shutter').disabled=true;$('liveMessage').textContent='Camera paused by the phone…'}};
   s.track.onunmute=()=>{if(s.stream&&!s.taking){$('shutter').disabled=false}};
+  // Keep the screen on while the phone is held over the patch.
+  try{navigator.wakeLock?.request('screen').then(lock=>{if(s.cancelled)lock.release();else s.awake=lock},()=>{})}catch{}
+  s.camera={name:s.track.label||'',...(({width,height,frameRate,zoom})=>({width,height,frameRate,zoom}))(s.track.getSettings?.()||{})};
   aimGuide(s);
   s.track.onended=()=>{if(!s.cancelled&&s.stream)cameraError(s,Error('ended'))};
  }catch(e){if(!s.cancelled)cameraError(s,e)}
@@ -99,7 +102,7 @@ function aimGuide(s){
   // With automatic capture the patch is measured while the phone is lined
   // up, and the shot finishes itself once the reading is sound. Without
   // workers to measure in, the earlier way: three shots once it is still.
-  const live=s.auto&&liveLook(s,aim.ready);
+  const live=s.auto&&liveLook(s,aim.ready||aim.usable);
   $('liveMessage').textContent=aim.ready?(live?s.live.hint||'Lined up. Hold still…':s.auto?'Lined up. Hold still…':'Lined up. Hold still and tap'):aim.text;
   if(aim.ready&&s.auto&&!live&&still>=2)return takeSeries(s);
   // Leave the phone most of the time to draw the camera.
@@ -108,7 +111,7 @@ function aimGuide(s){
 }
 // What to do about a full-size frame that could not be measured, in the few
 // words the live view has room for.
-const liveHints={bright:'Very bright sand. Hold the phone a little lower',shape:'Edge not clear yet. Keep holding, nothing lying on the edge',edge:'Edge not clear yet. Keep holding, nothing lying on the edge',shadow:'Reading the edge across the shadow. Keep holding',
+const liveHints={bright:'Very bright sand. Hold the phone a little lower',shape:'Checking the edge. Keep holding',edge:'Checking the edge. Keep holding',shadow:'Reading the edge across the shadow. Keep holding',
  cut:'Lift the phone higher',angle:'Move over the tube',tubeAngle:'Look straight down the tube',noTube:'Look straight down the tube',outline:'Base not clear. Wipe sand off it',
  far:'Move closer',offCentre:'Bring the spreader to the middle',noSpreader:'Point at the spreader on the sand'};
 // Measures full-size frames in the background while the phone is lined up.
@@ -116,11 +119,17 @@ const liveHints={bright:'Very bright sand. Hold the phone a little lower',shape:
 // never taken and then refused. Returns false when this cannot run here.
 function liveLook(s,ready){
  if(typeof Worker!=='function'||s.noWorker)return false;
- if(!s.live)s.live={good:[],hint:'',count:0,began:now()};
+ if(!s.live)s.live={good:[],hint:'',refused:0,began:performance.now()};
  if(!s.pool)s.pool=[];
- if(!ready||s.taking||s.video.readyState<2)return true;
+ // The aim guide only saves work: every frame is checked by itself. So if it
+ // has not been satisfied after a few seconds, measure all the same.
+ const open=performance.now()-s.live.began;
+ if(!ready&&!s.live.push&&open<6000||s.taking||s.video.readyState<2)return true;
+ // After 20 seconds one worker carries on alone, so the phone stays cool.
+ const most=open>20000?1:2;
+ if(s.pool.length>most){const spare=s.pool.find(p=>!p.busy);if(spare){spare.worker.terminate();s.pool=s.pool.filter(p=>p!==spare)}}
  let slot=s.pool.find(p=>!p.busy);
- if(!slot&&s.pool.length<2){
+ if(!slot&&s.pool.length<most){
   try{slot={worker:new Worker('scan-worker.js'),busy:false};s.pool.push(slot)}catch{return s.pool.length>0}
  }
  if(!slot)return true;
@@ -148,10 +157,13 @@ function liveLook(s,ready){
   if(s.cancelled||s.taking||s!==captureSession){shot.canvas.width=0;return}
   const {scan,sample,error}=event.data;
   if(error||!sample?.ds){
-   shot.canvas.width=0;
+   // The last refused picture is kept, so that it can be sent in if the
+   // camera is closed without a reading.
+   if(s.live.last)s.live.last.canvas.width=0;
+   s.live.refused++;s.live.last={canvas:shot.canvas,why:error||sample.reason};
    // One or two unclear ends: say which side of the sand.
    const sides=(sample?.reason==='shape'||sample?.reason==='edge')&&sample.weak?.length&&sample.weak.length<5&&typeof edgeSide==='function';
-   s.live.hint=error?'':sides?'Can\'t see the '+edgeSide(sample.weak[0])+' edge. Clear anything lying on it':liveHints[sample.reason]||'';
+   s.live.hint=error?'':sides?(sample.over?.length?'Something is lying over the '+edgeSide(sample.over[0])+' edge':'Checking the '+edgeSide(sample.weak[0])+' edge. Keep holding'):liveHints[sample.reason]||'';
    return
   }
   s.live.hint='';
@@ -159,13 +171,13 @@ function liveLook(s,ready){
   // Frames of one hold: the last 6 seconds, longer on a phone that measures slowly.
   const span=Math.max(6000,3*(performance.now()-taken));
   s.live.good=s.live.good.filter(g=>{const keep=taken-g.taken<span;if(!keep)g.canvas.width=0;return keep});
-  const mine={...shot,scan,sample,taken,mark},agree=g=>g.w===shot.w&&g.h===shot.h&&g.mark.some((v,i)=>v!==mark[i])&&compareBurst([g.sample,sample,sample].map(r=>({...r,of:5})),s.tool.vol).ok,pair=s.live.good.find(agree);
+  const mine={...shot,scan,sample,taken,mark,ms:Math.round(performance.now()-taken)},agree=g=>g.w===shot.w&&g.h===shot.h&&g.mark.some((v,i)=>v!==mark[i])&&compareBurst([g.sample,sample,sample].map(r=>({...r,of:5})),s.tool.vol).ok,pair=s.live.good.find(agree);
   // A camera that keeps handing over one and the same picture has stopped.
   s.live.hint=s.live.good.length&&s.live.good.every(g=>!g.mark.some((v,i)=>v!==mark[i]))?'Camera picture has stopped. Close the camera and open it again':'';
   s.live.good.push(mine);
   // Next was tapped with the phone still over the patch just saved. Do not
   // file that patch again by itself; the button still takes it on purpose.
-  if(pair&&samePatch(sample.ds)){s.live.hint='Same patch as the last one. Go to the next, or tap to measure it again';return}
+  if(pair&&!s.live.push&&samePatch(sample.ds)){s.live.hint='Same patch as the last one. Go to the next, or tap to measure it again';return}
   if(pair)liveFinish(s,pair,mine)
  };
  slot.worker.postMessage({w:shot.w,h:shot.h,data:shot.data,tool:s.tool},[shot.data.buffer]);
@@ -178,6 +190,23 @@ function samePatch(ds){
  if(!last||Date.now()-last.time>600000||last.m.burst?.mode==='Simulation')return false;
  const was=last.m.burst?.rows.find(r=>r.ds)?.ds;
  return !!was&&[0,2].some(turn=>ds.every((d,i)=>Math.abs(d-was[(i+turn)%4])<=MAX_AXIS_RANGE_MM))
+}
+// The button while the app measures by itself: keep measuring, also when the
+// phone is not lined up or the patch is the one just saved. A burst of three
+// taken in one second only gives the same picture three times over.
+function pressShutter(s){
+ if(!s||s.taking)return;
+ if(!s.auto||s.simulation||s.noWorker||typeof Worker!=='function')return takeSeries(s);
+ if(!s.live)s.live={good:[],hint:'',refused:0,began:performance.now()};
+ s.live.push=true;s.live.hint='';
+ $('liveMessage').textContent='Measuring. Keep holding…'
+}
+// The camera was closed after a while without a reading.
+function offerPicture(last,refused){
+ last.canvas.toBlob(picture=>{
+  last.canvas.width=0;if(!picture||captureSession)return;
+  offerFile(picture,'-not-read.jpg','No reading yet','The camera looked '+refused+' times and could not read this patch ('+(reasons[last.why]?.[0]||'not read').toLowerCase()+'). Nothing was saved. Send this picture in so it can be fixed. Version '+APP_VERSION+'.')
+ },'image/jpeg',.95)
 }
 async function liveFinish(s,a,b){
  if(s.taking)return;
@@ -195,7 +224,7 @@ async function liveFinish(s,a,b){
   s.live.good=[];
   const file=await new Promise(resolve=>a.canvas.toBlob(resolve,'image/jpeg',.92));
   alive(s);if(!file)throw Error('encode');
-  const audit={mode:'Live check',rows,pick:0,capturedAt:now(),simulation:false};
+  const audit={mode:'Live check',rows,pick:0,capturedAt:now(),simulation:false,version:APP_VERSION,camera:s.camera,refused:s.live.refused,ms:b.ms};
   endCapture(s);
   acceptFile(file,'camera',null,{slot:s.slot,audit,fix,tool:s.tool,scan:a.scan,w:a.w,h:a.h})
  }catch(e){if(!s.cancelled)cameraError(s,e)}
@@ -374,7 +403,7 @@ async function takeSeries(s){
   for(const f of frames)if(f!==chosen){f.canvas.width=0;f.data=null}
   const file=await new Promise(resolve=>chosen.canvas.toBlob(resolve,'image/jpeg',.92));
   alive(s);if(!file)throw Error('encode');
-  const audit={mode:s.mode,rows,pick,capturedAt,simulation:!!s.simulation};
+  const audit={mode:s.mode,rows,pick,capturedAt,simulation:!!s.simulation,version:APP_VERSION,...(s.camera?{camera:s.camera}:{})};
   endCapture(s);
   acceptFile(file,s.simulation?'simulation':'camera',null,{slot:s.slot,audit,fix,tool:s.tool,scan:scans[pick],w:chosen.w,h:chosen.h})
  }catch(e){if(!s.cancelled)cameraError(s,e)}
@@ -396,8 +425,8 @@ function renderBurst(){
  panel.onclick=showBurst;
 }
 on('capture',openScanner);on('another',openScanner);
-on('stopScan',()=>{pendingPosition='';endCapture()});
-on('shutter',()=>takeSeries(captureSession));
+on('stopScan',()=>{const live=captureSession?.live,last=live?.refused>2&&!live.good.length?live.last:null;if(live)live.last=null;pendingPosition='';endCapture();if(last)offerPicture(last,live.refused)});
+on('shutter',()=>pressShutter(captureSession));
 on('nativeShot',()=>{endCapture();rulerTest()});
 $('scanner').addEventListener('cancel',e=>{e.preventDefault();endCapture()});
 // Once the three frames are taken, let the check finish if the phone is locked.
