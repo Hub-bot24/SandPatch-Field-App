@@ -62,7 +62,7 @@ async function launchScanner(simulation){
   $('liveMessage').textContent='Point at the spreader on the sand';
   $('shutter').disabled=false;
   s.track.onmute=()=>{if(s.stream&&!s.taking){$('shutter').disabled=true;$('liveMessage').textContent='Camera paused by the phone…'}};
-  s.track.onunmute=()=>{if(s.stream&&!s.taking){$('shutter').disabled=false}};
+  s.track.onunmute=()=>{if(s.stream&&!s.taking){$('shutter').disabled=false;s.video.play().catch(()=>{})}};
   // Keep the screen on while the phone is held over the patch.
   try{navigator.wakeLock?.request('screen').then(lock=>{if(s.cancelled)lock.release();else s.awake=lock},()=>{})}catch{}
   s.camera={name:s.track.label||'',...(({width,height,frameRate,zoom})=>({width,height,frameRate,zoom}))(s.track.getSettings?.()||{})};
@@ -87,7 +87,7 @@ function cameraError(s,err){
 // soon as the phone is lined up and still. This is a guide only: the full
 // checks still run on every photo.
 function aimGuide(s){
- const small=canvasFor(1,1),g=small.getContext('2d',{willReadFrequently:true});let wait=0,still=0,last=null;
+ const small=canvasFor(1,1),g=small.getContext('2d',{willReadFrequently:true});let wait=0,still=0,last=null,sign=0,fresh=performance.now();
  s.aim=setInterval(()=>{
   if(s.cancelled||s.taking||!s.stream)return clearInterval(s.aim);
   if(wait-->0||s.video.readyState<2||s.track.muted)return;
@@ -95,7 +95,13 @@ function aimGuide(s){
   if(!w||!h)return;
   if(small.width!==w||small.height!==h){small.width=w;small.height=h}
   g.drawImage(s.video,0,0,w,h);
-  let aim;try{aim=spreaderAim(g.getImageData(0,0,w,h).data,w,h,s.tool)}catch{aim={ready:false,text:'Point at the spreader on the sand'}}
+  // A camera picture is never twice the same. If it is, the phone has paused it:
+  // start it again, and say so if that does not help.
+  let data=null,hash=0;try{data=g.getImageData(0,0,w,h).data;for(let i=1;i<data.length;i+=4*97)hash=(hash*31+data[i])|0}catch{}
+  if(hash!==sign){sign=hash;fresh=performance.now()}
+  if(s.video.paused||performance.now()-fresh>2500)s.video.play().catch(()=>{});
+  if(performance.now()-fresh>6000){$('scanner').classList.remove('aimed');$('liveMessage').textContent='Camera picture has stopped. Close the camera and open it again';return}
+  let aim;try{aim=spreaderAim(data,w,h,s.tool)}catch{aim={ready:false,text:'Point at the spreader on the sand'}}
   still=aim.ready&&last&&Math.hypot(aim.at[0]-last[0],aim.at[1]-last[1])<Math.min(w,h)*.02?still+1:0;
   last=aim.ready?aim.at:null;
   $('scanner').classList.toggle('aimed',aim.ready);
@@ -177,7 +183,7 @@ function liveLook(s,ready){
   s.live.good.push(mine);
   // Next was tapped with the phone still over the patch just saved. Do not
   // file that patch again by itself; the button still takes it on purpose.
-  if(pair&&!s.live.push&&samePatch(sample.ds)){s.live.hint='Same patch as the last one. Go to the next, or tap to measure it again';return}
+  if(pair&&!s.live.push&&samePatch(sample)){s.live.hint='Same patch as the last one. Go to the next, or tap to measure it again';return}
   if(pair)liveFinish(s,pair,mine)
  };
  slot.worker.postMessage({w:shot.w,h:shot.h,data:shot.data,tool:s.tool},[shot.data.buffer]);
@@ -185,10 +191,14 @@ function liveLook(s,ready){
 }
 // The four diameters of the test saved last, within the last ten minutes. The
 // phone may since have been turned a quarter, which swaps them in pairs.
-function samePatch(ds){
+function samePatch({ds,ring}){
  const last=records.filter(r=>!r.m.sample).reduce((a,r)=>!a||r.time>a.time?r:a,null);
  if(!last||Date.now()-last.time>600000||last.m.burst?.mode==='Simulation')return false;
- const was=last.m.burst?.rows.find(r=>r.ds)?.ds;
+ const row=last.m.burst?.rows.find(r=>r.ds),was=row?.ds;
+ // Real patches seen again are within 1% whichever way the phone is turned;
+ // different ones, even brought to one size, are over 1.5% apart. Just after
+ // a save the phone is most likely still over the same one, so more is allowed.
+ if(ring&&row?.ring?.length===ring.length)return ringGap(ring,row.ring)<(Date.now()-last.time<30000?.025:.013);
  return !!was&&[0,2].some(turn=>ds.every((d,i)=>Math.abs(d-was[(i+turn)%4])<=MAX_AXIS_RANGE_MM))
 }
 // The button while the app measures by itself: keep measuring, also when the
@@ -222,7 +232,7 @@ async function liveFinish(s,a,b){
   const rows=[row(a),row(b),{ds:null,reason:'skipped',preview:b.preview,of:5,unused:true}];
   for(const g of s.live.good)if(g!==a)g.canvas.width=0;
   s.live.good=[];
-  const file=await new Promise(resolve=>a.canvas.toBlob(resolve,'image/jpeg',.92));
+  const file=await photoFrom(a.canvas,.92);
   alive(s);if(!file)throw Error('encode');
   const audit={mode:'Live check',rows,pick:0,capturedAt:now(),simulation:false,version:APP_VERSION,camera:s.camera,refused:s.live.refused,ms:b.ms};
   endCapture(s);
@@ -401,7 +411,7 @@ async function takeSeries(s){
   $('workFill').style.width='100%';$('liveMessage').textContent=result.ok?'Three checks complete':'Review required';
   const chosen=frames[from[pick]];
   for(const f of frames)if(f!==chosen){f.canvas.width=0;f.data=null}
-  const file=await new Promise(resolve=>chosen.canvas.toBlob(resolve,'image/jpeg',.92));
+  const file=await photoFrom(chosen.canvas,.92);
   alive(s);if(!file)throw Error('encode');
   const audit={mode:s.mode,rows,pick,capturedAt,simulation:!!s.simulation,version:APP_VERSION,...(s.camera?{camera:s.camera}:{})};
   endCapture(s);
@@ -433,7 +443,7 @@ $('scanner').addEventListener('cancel',e=>{e.preventDefault();endCapture()});
 let cameraClosed=false;
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden){if(captureSession?.stream){cameraClosed=true;endCapture()}}
- else if(cameraClosed){cameraClosed=false;toast('Camera closed while you were away. Tap Capture to start again.')}
+ else if(cameraClosed){cameraClosed=false;toast('Camera closed while you were away. Tap Measure patch to start again.')}
 });
 window.addEventListener('pagehide',()=>{if(captureSession?.stream)endCapture()});
 

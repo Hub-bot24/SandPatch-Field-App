@@ -81,7 +81,7 @@ async function finishDay(){
  try{
   // The last patch may still be waiting for its GPS.
   if(locator?.shot&&!locator.done){phase('Waiting for GPS on the last patch…');await locator.promise;await new Promise(r=>setTimeout(r,500))}
-  const at=Date.now(),all=await storeData('getAll'),mine=all.filter(r=>!r.m.sample),fresh=mine.filter(r=>r.time>dayAt());
+  const at=Date.now(),all=await allRows(),mine=all.filter(r=>!r.m.sample),fresh=mine.filter(r=>r.time>dayAt());
   if(!mine.length){phase('No saved tests yet.');box.querySelector('progress').hidden=true;return}
   // Nothing new: make the last day's file again, in case it was lost.
   const last=dayOf(Math.max(...mine.map(r=>r.time))),rows=(fresh.length?fresh:mine.filter(r=>dayOf(r.time)===last)).sort(jobSort);

@@ -16,17 +16,16 @@ function storageFailure(){
  $('dbState').textContent='Device storage unavailable. Do not rely on this browser to save tests.';
  $('network').textContent='Storage error';toast('Check storage before starting a test.')
 }
-function sameSaved(a,b){return !!a?.blob?.size&&a.blob.size===b.blob.size&&JSON.stringify(a.m)===JSON.stringify(b.m)&&JSON.stringify(a.fields)===JSON.stringify(b.fields)}
 function saveError(message){return Object.assign(Error(message),{told:true})}
 async function verifiedPut(row,retry=false){
- const s=row.m.route,seq=loadSeq;
+ const s=row.m.route,seq=loadSeq;let copy=null;
  // Another window may have changed this test since it was opened here.
  if(row.id===recordId&&openTime){
   const now=await storeData('get',row.id);
   if(now&&now.time!==openTime&&!sameSaved(now,row))throw saveError('This test was changed in another window. Open it again from Register, then make your change.')
  }
  if(s){
-  if(!routeMatches(row,s))throw Error('Run changed');
+  if(!routeMatches(row,s))throw saveError('The road or chainage no longer matches the run. Open the unsaved test from the start screen.');
   if(pref(routeKey)!==routeRaw)throw saveError('The run changed in another window. Close the other window, reopen SandPatch and open the unsaved test.');
   if(values(row.m).depth){
    const plan=routeStore.plans.find(p=>p.id===s.id),live=plan&&routeOrder(plan,s.station).find(x=>x.key===s.key);
@@ -40,16 +39,15 @@ async function verifiedPut(row,retry=false){
    const base='SP-'+s.id+'-'+s.key;row.id=base;
    for(let n=2;;n++){
     const old=await storeData('get',row.id);
-    if(retry&&sameSaved(old,row)){row.time=old.time;return}
+    if(retry&&sameSaved(old,row)){row.time=old.time;row.blob=old.blob;return}
     if(!old||routeMatches(old,s)&&values(old.m).depth)break;
     row.id=base+'-R'+n
    }
-   await storeData('add',row)
-  }else await storeData('put',row)
- }else await storeData('put',row);
- const copy=await storeData('get',row.id);
- if(!copy?.blob?.size||copy.blob.size!==row.blob.size||copy.time!==row.time||JSON.stringify(copy.m)!==JSON.stringify(row.m)||JSON.stringify(copy.fields)!==JSON.stringify(row.fields))throw Error('Read-back failed');
- openTime=row.time;savedCaptures.set(seq,row.id)
+   copy=await storeRow('add',row)
+  }else copy=await storeRow('put',row)
+ }else copy=await storeRow('put',row);
+ // The list keeps the stored photo, not a second one in memory.
+ row.blob=copy.blob;openTime=row.time;savedCaptures.set(seq,row.id)
 }
 function connectionLabel(){
  if(typeof fieldStatus==='function')fieldStatus();
@@ -145,7 +143,7 @@ async function backupRows({items,profiles,plans=[]},photo){
 async function backup(){
  const b=$('backupNow');b.disabled=true;b.textContent='Preparing backup…';
  try{
- const all=await storeData('getAll');
+ const all=await allRows();
  const file=await packBackup(all.filter(r=>!r.m.sample),toolsDB,routeStore.plans);
  const count=all.filter(r=>!r.m.sample).length,at=Date.now();
  offerFile(file,'.spbackup','Backup ready',count+' tests with photos. Send it to yourself or save it to Files, then keep a copy off this phone.',()=>{persist(backupKey,String(at));syncExcel()})
@@ -169,10 +167,10 @@ async function restore(file){
  if($('mt').textContent!=='Check backup'||!$('modal').open)return;
  confirmM('Restore backup?',fresh.length+' new tests, '+newRuns.length+' road runs and '+(empty?profiles.list:newTools).length+' spreaders. '+(rows.length-fresh.length)+' existing tests skipped. Existing records stay unchanged.','Restore',async()=>{
  try{
- const tx=fresh.length&&await storeTx('tests','readwrite');
+ const ready=await Promise.all(fresh.map(r=>photoPack(r))),tx=fresh.length&&await storeTx('tests','readwrite');
  if(tx)await new Promise((resolve,reject)=>{
  tx.oncomplete=resolve;tx.onerror=tx.onabort=reject;
- for(const r of fresh)tx.objectStore('tests').add(r)
+ for(const r of ready)tx.objectStore('tests').add(r)
  });
  if(newRuns.length)routeWrite({...routeStore,plans:[...routeStore.plans,...newRuns]});
  await refreshBook();
@@ -211,12 +209,15 @@ function installHelp(){
 function fieldStatus(){
  const box=$('fieldStatus');if(!box||typeof records==='undefined')return;
  const items=[];
+ const unsafe=keptUnsafe();
+ if(keptRows.size)items.push(['kept',unsafe?unsafe+(unsafe===1?' test':' tests')+' NOT stored. Keep open':'Photo not stored yet. Keep open','warn']);
  if(keptDraft)items.push(['draft','1 unsaved test','warn']);
- if(isApple()&&!isPhoneApp())items.push(['install','Add to Home Screen first','warn']);
+ if(photoPrivate)items.push(['private','Private tab: tests are lost when closed','warn']);
+ else if(isApple()&&!isPhoneApp())items.push(['install','Add to Home Screen first','warn']);
  items.push(['offline',offlineReady?'Works with no signal':'Not ready for no signal',offlineReady?'good':'warn']);
  dayPaint();
  box.innerHTML=items.map(([k,text,kind])=>'<button data-state="'+k+'" class="'+kind+'">'+esc(text)+'</button>').join('');
- box.querySelectorAll('button').forEach(b=>b.onclick=({install:installHelp,draft:draftOffer})[b.dataset.state]||storageMenu)
+ box.querySelectorAll('button').forEach(b=>b.onclick=({install:installHelp,draft:draftOffer,private:privateHelp,kept:()=>{toast('Trying again…');keptRetry()}})[b.dataset.state]||storageMenu)
 }
 function storageMenu(){
  modal('Device & backups','<h3>Offline access</h3><p id="offlineStatus"></p><button id="prepareOffline" class="btn full">'+(offlineReady?'Recheck offline files':'Prepare for offline use')+'</button><h3>Protect your records</h3><p>Tests, photos, road runs and profiles stay in this browser. Clearing site data or losing this device can remove them. Finish day on the start screen saves your form, the photos and a backup in one file.</p><div class="actions"><button class="btn dark" id="backupNow">Save backup</button><button class="btn" id="restoreNow">Restore backup</button></div><p id="backupMsg" role="status">Restore takes a backup or a Finish day ZIP, straight from where you saved it. Only restore your own files.</p><p class="toolNote">Excel includes every saved test. Download a fresh copy after changes. Use Export job for Excel and photos together. Keep a separate backup to restore the app.</p>');
@@ -234,4 +235,4 @@ const draftHeld=draftHold();draftHeld.catch(()=>{});
 window.addEventListener('pagehide',draftSave);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)draftSave()});
 
-storeData('getAll').then(rows=>{records=rows.sort((a,b)=>b.time-a.time);stationUpdate();syncExcel();return draftRecover().then(dayRemind)}).catch(storageFailure);
+storeData('getAll').then(rows=>{records=rows.sort((a,b)=>b.time-a.time);stationUpdate();syncExcel();return keptRecover().catch(()=>{}).then(draftRecover).then(photoProbe).then(dayRemind)}).catch(storageFailure);

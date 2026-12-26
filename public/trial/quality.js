@@ -207,7 +207,7 @@ function aboutMiddle(t){
  return out
 }
 // Limits set on simulated seals, then checked on patches they were not set on.
-const edgeLimits={linear:true,burnt:1,split:.45,contrast:.3,pale:.25,grain:.05,rough:.065,bump:.2,dent:.1,alike:.55,weakRays:14};
+const edgeLimits={linear:true,burnt:1,split:.45,contrast:.3,pale:.25,unseen:.3,grain:.045,rougher:1.35,rough:.065,bump:.2,dent:.1,alike:.55,weakRays:14};
 // Average change between points 2 mm apart in a band around the traced edge.
 // Stone is grainy and sand is smooth, even when the sand is in shade.
 function edgeGrain(rect,N,t,from,to){
@@ -281,11 +281,39 @@ function coveredRays(t,rect,N,dim=null){
  }
  return covered
 }
+// A patch that just touches the side of the photo. Where the sand runs up to
+// the side, the edge is taken from the smooth oval through the rest of the
+// outline, but only for a short stretch and only where that oval ends close to
+// the side: a patch that runs well out of view stays cut.
+// Those directions are marked in `t.skip`, like the ones under the tube's shadow.
+function bridgeSide(t,rect,N){
+ const n=t.radius.length,angle=j=>j*2*Math.PI/n;
+ const end=t.radius.map((r,j)=>{
+  const ux=Math.cos(angle(j)),uy=Math.sin(angle(j));
+  for(let d=Math.round(r*.7);d<r+30;d++){
+   const x=Math.round(t.center[0]+d*ux),y=Math.round(t.center[1]+d*uy);
+   if(x<0||y<0||x>=N||y>=N||!rect[4*(y*N+x)+3])return d
+  }
+  return Infinity
+ });
+ const near=t.radius.map((r,j)=>end[j]-r<8);if(!near.some(Boolean))return false;
+ const out=near.map((_,j)=>[-2,-1,0,1,2].some(k=>near[(j+k+n)%n])),lost=out.map((v,j)=>v||t.skip[j]);
+ if(lost.filter(Boolean).length>n*edgeLimits.unseen)return false;
+ const terms=j=>[1,Math.cos(angle(j)),Math.sin(angle(j)),Math.cos(2*angle(j)),Math.sin(2*angle(j))],M=Array.from({length:5},()=>Array(6).fill(0));
+ for(let j=0;j<n;j++){if(lost[j])continue;const row=terms(j);for(let a=0;a<5;a++){for(let b=0;b<5;b++)M[a][b]+=row[a]*row[b];M[a][5]+=row[a]*t.radius[j]}}
+ const fit=solve(M);if(!fit)return false;
+ const oval=t.radius.map((_,j)=>terms(j).reduce((sum,v,a)=>sum+v*fit[a],0));
+ if(near.some((v,j)=>v&&(oval[j]-end[j]>.05*oval[j]||end[j]-oval[j]>.11*oval[j])))return false;
+ // Sand that is in view counts, also where it bulges out past the oval.
+ out.forEach((v,j)=>{if(v){t.radius[j]=near[j]?Math.max(oval[j],Math.min(t.radius[j],end[j])):oval[j];t.skip[j]=true}});
+ return true
+}
 function measureSand(rect,N,hole=0,band=null,dim=null,white=255,evened=false){
  const t=traceSand(rect,N,hole,band,white,evened?dim:null),none={center:[N/2,N/2],base:N*.3,good:false,mixed:false,coverage:0,spread:1,cut:false,weak:[0,1,2,3,4,5,6,7],
   axes:[0,1,2,3].map(j=>[0,1].map(k=>polar([N/2,N/2],N*.3,j*Math.PI/4+k*Math.PI)))};
  if(!t)return none;
  const n=t.radius.length,angle=j=>j*2*Math.PI/n;
+ const tube=t.skip.slice(),side=hole?bridgeSide(t,rect,N):false;
  // Compare the outline with a smooth, slightly oval shape.
  const wave=[0,1,2].map(k=>[Math.cos,Math.sin].map(f=>t.radius.reduce((s,r,j)=>s+r*f(k*angle(j)),0)*(k?2:1)/n));
  const base=wave[0][0],off=t.radius.map((r,j)=>(r-wave.reduce((s,[a,b],k)=>s+a*Math.cos(k*angle(j))+b*Math.sin(k*angle(j)),0))/base);
@@ -303,20 +331,20 @@ function measureSand(rect,N,hole=0,band=null,dim=null,white=255,evened=false){
  // Road that was in hard shadow has lost its grain in the photo, so the test
  // cannot be made there; the contrast tests still apply.
  // Nor where the shadow's own edge crosses: half-lit road is smoothed too.
- const shaded=t.radius.map((_,j)=>dimmed[j][0]<.3&&dimmed[j][1]<.1&&outer[j]<Math.max(edgeLimits.grain,1.6*inner[j]));
+ const shaded=t.radius.map((_,j)=>dimmed[j][0]<.3&&dimmed[j][1]<.1&&outer[j]<Math.max(edgeLimits.grain,edgeLimits.rougher*inner[j]));
  const poor=t.radius.map((_,j)=>!t.skip[j]&&(shaded[j]||t.split[j]<edgeLimits.split||(t.sand[j]-t.stone[j])/(t.sand[j]+10)<(hole?edgeLimits.pale:edgeLimits.contrast)||Math.abs(off[j])>edgeLimits.bump));
  const covered=coveredRays(t,rect,N,dim);
  // Turn the four diameters so the tube's shadow falls half-way between two.
  let turn=0,span=6;
- if(t.skip.some(Boolean)){
-  const x=t.skip.reduce((s,v,j)=>s+(v?Math.cos(angle(j)):0),0),y=t.skip.reduce((s,v,j)=>s+(v?Math.sin(angle(j)):0),0);
+ if(tube.some(Boolean)){
+  const x=tube.reduce((s,v,j)=>s+(v?Math.cos(angle(j)):0),0),y=tube.reduce((s,v,j)=>s+(v?Math.sin(angle(j)):0),0);
   span=3;turn=((Math.atan2(y,x)/(2*Math.PI)*n+n/16)%(n/8)+n/8)%(n/8)
  }
  // On a small patch that shadow is too wide to fall between two diameters.
  // The edge under it is then taken from the smooth oval through the rest of
  // the outline, when no more than a quarter of the way round is hidden.
  let oval=null;const under=t.skip.filter(Boolean).length;
- if(under&&under<=n/4){
+ if(under&&under<=n*(side?edgeLimits.unseen:.25)){
   const terms=j=>[1,Math.cos(angle(j)),Math.sin(angle(j)),Math.cos(2*angle(j)),Math.sin(2*angle(j))],M=Array.from({length:5},()=>Array(6).fill(0));let used=0;
   for(let j=0;j<n;j++){if(t.skip[j]||poor[j])continue;used++;const row=terms(j);for(let a=0;a<5;a++){for(let b=0;b<5;b++)M[a][b]+=row[a]*row[b];M[a][5]+=row[a]*t.radius[j]}}
   const fit=used>=n/2?solve(M):null;
@@ -325,7 +353,7 @@ function measureSand(rect,N,hole=0,band=null,dim=null,white=255,evened=false){
  const weak=[],over=[],axes=[0,1,2,3].map(j=>[0,1].map(k=>{
   // Each end is the average edge over 12 degrees either side.
   let sum=0,bad=0,under=false;const mid=Math.round(turn+j*n/8+k*n/2);
-  for(let i=-span;i<=span;i++){const q=(mid+i+n)%n;sum+=t.skip[q]&&oval?oval(q):t.radius[q];bad+=poor[q]||t.skip[q]&&!oval;under||=covered[q]}
+  for(let i=-span;i<=span;i++){const q=(mid+i+n)%n;sum+=t.skip[q]&&oval&&!(side&&!tube[q])?oval(q):t.radius[q];bad+=poor[q]||t.skip[q]&&!oval;under||=covered[q]}
   if(under||bad>span/2)weak.push(2*j+k);
   if(under)over.push(2*j+k);
   return polar(t.center,sum/(2*span+1),angle(mid))
@@ -334,10 +362,13 @@ function measureSand(rect,N,hole=0,band=null,dim=null,white=255,evened=false){
  // The sand must end inside the photo: not at the side of the view, and not
  // where the photo itself stops.
  const cut=t.radius.some((r,j)=>{
+  if(side&&t.skip[j]&&!tube[j])return false;
   const p=polar(t.center,r,angle(j)),q=polar(t.center,r+4,angle(j)).map(Math.round);
   return Math.min(...p,N-p[0],N-p[1])<8||q[0]>=0&&q[1]>=0&&q[0]<N&&q[1]<N&&rect[4*(q[1]*N+q[0])+3]===0
  });
- return {center:t.center,base,axes,weak,over,cut,coverage:1-bad/n,spread:rough,edges:[],outline:t,
+ // The outline in 60 directions, mm from its middle, to know a patch again.
+ const ring=hole?Array.from({length:60},(_,j)=>+((t.radius[3*j]+t.radius[3*j+1]+t.radius[3*j+2])/6).toFixed(1)):null;
+ return {center:t.center,base,ring,axes,weak,over,cut,coverage:1-bad/n,spread:rough,edges:[],outline:t,
   mixed:levels[Math.floor(n*.1)]<levels[Math.floor(n*.9)]*.72,
   good:rough<=edgeLimits.rough&&bad<=edgeLimits.weakRays&&!cut}
 }

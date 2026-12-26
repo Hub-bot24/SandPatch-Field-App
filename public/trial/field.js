@@ -225,7 +225,11 @@ async function commitRecord(next){
  await verifiedPut(row);draftClear();stoneSaved(row,!recordId);records=[row,...records.filter(r=>r.id!==row.id)];syncExcel();m.checked=checked;dirty=false;recordId=row.id;update();stationUpdate();
  const odd=oddCheck(row,old);
  if(next&&row.m.route&&values(row.m).depth)savedFeedback(row,odd);else if(next&&!odd)nextPatch();else if(values(row.m).depth)savedFeedback(row,odd);else toast('Retake saved. No depth recorded.')
- }catch(e){draftSave();toast(e?.told?e.message:'Save unconfirmed. Keep this screen open and try again.')}finally{busy=false}
+ }catch(e){
+  if(e?.told||!values(row.m).depth){draftSave();toast(e?.told?e.message:'Not saved yet. Keep this screen open and try again.');return}
+  console.error('Save',e);await keptHold(row,!!recordId,e);records=[row,...records.filter(r=>r.id!==row.id)];
+  recordId=row.id;dirty=false;m.checked=checked;syncExcel();stationUpdate();update();savedFeedback(row);const kept=[...keptRows.values()].find(k=>k.row===row);if(kept)keptFeedback(row,kept)
+ }finally{busy=false}
 }
 function passFilter(r){
  const v=values(r.m);
