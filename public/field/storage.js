@@ -162,17 +162,16 @@ async function restore(file){
  if($('mt').textContent!=='Check backup'||!$('modal').open)return;
  confirmM('Restore backup?',fresh.length+' new tests, '+newRuns.length+' road runs and '+(empty?profiles.list:newTools).length+' spreaders. '+(rows.length-fresh.length)+' existing tests skipped. Existing records stay unchanged.','Restore',async()=>{
  try{
- const tx=fresh.length&&await storeTx('tests','readwrite');
- if(tx)await new Promise((resolve,reject)=>{
- tx.oncomplete=resolve;tx.onerror=tx.onabort=reject;
- for(const r of fresh)tx.objectStore('tests').add(r)
- });
+ // Each photo is copied out of the backup file before it is stored. Safari
+ // keeps the whole file for a piece of one, and the photo no longer opens once
+ // the app has been closed. One at a time, so a big backup fits in memory.
+ for(const r of fresh)await storeData('add',{...r,blob:new Blob([await r.blob.arrayBuffer()],{type:r.blob.type})});
  if(newRuns.length)routeWrite({...routeStore,plans:[...routeStore.plans,...newRuns]});
  await refreshBook();
  if(!fresh.every(r=>records.some(t=>t.id===r.id&&t.blob.size===r.blob.size)))throw Error();
  persistKit(empty?profiles:{...toolsDB,list:[...toolsDB.list,...newTools],history:[...(toolsDB.history||[]),...(profiles.history||[]).filter(t=>newTools.some(d=>d.id===t.id))]});
  drawTools();stationUpdate();if(!$('log').hidden)renderLog();toast('Restored '+fresh.length+' tests. Existing tests preserved.')
- }catch{toast('Restore incomplete. Check the register and available storage.')}
+ }catch{await refreshBook().catch(()=>{});toast('Restore incomplete. Check the register and available storage, then restore again.')}
  })
  }catch{modal('Backup could not be verified','<p>No records imported. Select an intact SandPatch backup from this app.</p>')}
 }
