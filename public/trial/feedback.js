@@ -17,7 +17,8 @@ function displayOutcome(kind,title,message,action,fn){
 outcome.oncancel=e=>{if(outcome.className==='saving')e.preventDefault()};
 function gpsLabel(state){
  $('outGPS').textContent=state.gps&&Number.isFinite(state.gps.acc)?(state.gps.acc>20?'Weak GPS':'GPS attached')+' · ±'+Math.ceil(state.gps.acc)+' m':state.gps?'Photo GPS attached':$('locate').disabled?'Finding GPS… Stay at this patch.':'No GPS saved. '+(typeof locationHelp==='function'?locationHelp():'');
- $('outGPS').className=state.gps&&!(state.gps.acc>20)||$('locate').disabled?'':'gpsWarn';
+ const far=typeof routeFar==='function'?routeFar(state,records):'';if(far)$('outGPS').textContent=far;
+ $('outGPS').className=!far&&(state.gps&&!(state.gps.acc>20)||$('locate').disabled)?'':'gpsWarn';
 }
 function nextStep(){
  if(!m.position||!$('road').value.trim()||!$('chain').value){
@@ -27,22 +28,29 @@ function nextStep(){
  }
  nextPatch()
 }
-// Below this the sand patch may not read the surface properly (Part 4K, 6.2.2).
-const smoothNote=depth=>depth<.5?'. Very smooth, so judge the texture by eye as well.':'';
+// The saved reading large enough for a glance: depth, how wide, and where.
+function savedMessage(row,place,notes=[]){
+ const v=values(row.m),small=[...sandNotes(row),...notes,spreaderText(row)].filter(Boolean).join(' ');
+ $('outMessage').innerHTML='<b class="bigDepth">'+format(v.depth,2)+' mm <small>deep</small></b> <b class="bigAcross">'+format(v.mean,0)+' mm across</b> <span class="bigPlace">'+esc(place)+'</span>'+(small?' <small class="outNotes">'+esc(small)+'</small>':'')
+}
 function savedFeedback(row,odd=''){
  if(row.m.route&&routeSaved(row)){spreaderFeedback(row);return oddShow(row,odd)}
  const v=values(row.m);
  const located=row.m.position&&row.fields.road&&row.fields.chain;
- displayOutcome('passed','Saved on device',format(v.depth,2)+' mm · '+(v.hand?'Manual readings':'Four diameters measured')+(workbook?' · Excel ready':'')+smoothNote(v.depth),located?'Next position':'Set road position',nextStep);
+ displayOutcome('passed','Saved on device','',located?'Next position':'Set road position',nextStep);
+ savedMessage(row,[row.fields.chain&&'CH '+row.fields.chain+' m',row.m.position].filter(Boolean).join(' · ')||'No position set',v.hand?['Your own readings.']:[]);
  gpsLabel(row.m);spreaderFeedback(row);oddShow(row,odd)
 }
 // A spreader result is saved at once. Ruler readings can then be added to the
 // same test, which keeps both and uses the ruler for the depth.
+function spreaderText(row){
+ const photo=spreaderMean(row.m),v=values(row.m);
+ return !photo?'':v.hand?spreaderGap(photo,v.mean):(row.m.burst?.mode==='Live check'?'Read from live video, not from a photo: check it with a ruler. ':'')+'From the photo, not yet proven.'
+}
 function spreaderFeedback(row){
  const photo=spreaderMean(row.m),v=values(row.m);
  $('outRuler').hidden=!photo||!!v.hand;
  if(!photo)return;
- $('outMessage').textContent=$('outMessage').textContent.replace(/\.$/,'')+'. '+(v.hand?spreaderGap(photo,v.mean):(row.m.burst?.mode==='Live check'?'Read from live video, not from a photo: check it with a ruler. ':'')+'Spreader reading, not yet proven'+(trimNote()?', '+trimNote():'')+'.');
  $('outRuler').onclick=()=>{outcome.close();typeDiameters(true,true)}
 }
 // Diameter ends run clockwise from the right side of the photo.
@@ -66,7 +74,7 @@ function retakeFeedback(){
  startShot()
  });
  $('outGPS').textContent='No depth recorded · Version '+APP_VERSION;
- if(++failedShots>=2){
+ if(++failedShots>=2||m.burst?.rows.some(r=>['small','damp'].includes(r.reason))){
   $('outSecondary').textContent='Type in 4 tape measurements';
   $('outSecondary').onclick=()=>{outcome.close();$('edit').click()}
  }
@@ -105,7 +113,7 @@ async function autoResult(gpsPromise,attemptID){
  displayOutcome('saving','Saving…','Checking the local copy','','');
  busy=true;
  const row={id:attemptID||(state.route?'SP-'+state.route.id+'-'+state.route.key:'SP-'+crypto.randomUUID().toUpperCase()),time:Date.now(),blob,original:cp(original),m:{...cp(state),design:guideOf(guideHere())},fields:Object.fromEntries(fields.map(k=>[k,$(k).value]))};
- const first=row.id;keptNote(row);let stored=true;
+ const first=row.id;keptNote(row);let stored=true;const arrived=state.burst?.arrived;
  try{await within(verifiedPut(row,!!attemptID),45000);keptDrop(first,row.id)}
  catch(e){
   if(e?.told){
@@ -116,7 +124,7 @@ async function autoResult(gpsPromise,attemptID){
  }finally{busy=false}
  failedShots=0;recordId=row.id;dirty=false;
  records=[row,...records.filter(r=>r.id!==row.id)];
- if(stored)draftClear();
+ if(stored){draftClear();if(arrived)arrivedClear(arrived)}
  // The test is safe by now, so nothing that goes wrong in the display may say otherwise.
  for(const step of [()=>stoneSaved(row,true),syncExcel,stationUpdate,update,()=>savedFeedback(row,oddCheck(row))])try{step()}catch(e){console.error(e);if(outcome.className==='saving')displayOutcome('passed','Saved on device',format(values(row.m).depth,2)+' mm','Next position',nextStep)}
  if(!stored){const kept=[...keptRows.values()].find(k=>k.row===row);if(kept)keptFeedback(row,kept)}
@@ -133,7 +141,7 @@ async function settleLocation(gpsPromise,row,seq,state){
   if(attached){
    const cached=records.find(r=>r.id===row.id);
    if(cached&&!cached.m.gps)cached.m.gps=fix;
-   syncExcel()
+   syncExcel();farToast(row,fix)
   }else if(seq===loadSeq&&recordId===row.id){dirty=true;toast('Review the location and update the saved test.')}
  }catch{if(seq===loadSeq){dirty=true;toast('GPS update failed. Update the test to retry.')}}
  finally{
@@ -142,6 +150,11 @@ async function settleLocation(gpsPromise,row,seq,state){
    if(outcome.open&&outcome.className.startsWith('passed'))gpsLabel(state)
   }
  }
+}
+// The fix came after the saved screen was closed, so its warning needs a place.
+function farToast(row,fix){
+ const far=recordId===row.id&&outcome.open?'':routeFar({...row.m,gps:fix},records);
+ if(far)toast(routeLine(row.m.route)+'. '+far)
 }
 // A ruler or tape test is often saved before the phone has a fix.
 const savedCaptures=new Map();
@@ -154,7 +167,7 @@ async function lateGPS(seq,fix){
   if(await addGPSIfUnchanged(row,fix)){
    const cached=records.find(r=>r.id===row.id);if(cached&&!cached.m.gps)cached.m.gps=fix;
    if(here&&!m.gps){m.gps=fix;roadView();update()}
-   syncExcel()
+   syncExcel();farToast(row,fix)
   }
  }catch{toast('GPS could not be added to the last test. Open it in Register and use GPS there.')}
  finally{if(here&&outcome.open&&outcome.className.startsWith('passed'))gpsLabel(m)}

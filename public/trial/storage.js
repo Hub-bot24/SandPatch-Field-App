@@ -181,17 +181,16 @@ async function restore(file){
  if($('mt').textContent!=='Check backup'||!$('modal').open)return;
  confirmM('Restore backup?',fresh.length+' new tests, '+newRuns.length+' road runs and '+(empty?profiles.list:newTools).length+' spreaders. '+(rows.length-fresh.length)+' existing tests skipped. Existing records stay unchanged.','Restore',async()=>{
  try{
- const ready=await Promise.all(fresh.map(r=>photoPack(r))),tx=fresh.length&&await storeTx('tests','readwrite');
- if(tx)await new Promise((resolve,reject)=>{
- tx.oncomplete=resolve;tx.onerror=tx.onabort=reject;
- for(const r of ready)tx.objectStore('tests').add(r)
- });
+ // Each photo is copied out of the backup file before it is stored. Safari
+ // keeps the whole file for a piece of one, and the photo no longer opens once
+ // the app has been closed. One at a time, so a big backup fits in memory.
+ for(const r of fresh)await storeData('add',await photoPack({...r,blob:photoMade(await r.blob.arrayBuffer(),r.blob.type)}));
  if(newRuns.length)routeWrite({...routeStore,plans:[...routeStore.plans,...newRuns]});
  await refreshBook();
  if(!fresh.every(r=>records.some(t=>t.id===r.id&&t.blob.size===r.blob.size)))throw Error();
  persistKit(empty?profiles:{...toolsDB,list:[...toolsDB.list,...newTools],history:[...(toolsDB.history||[]),...(profiles.history||[]).filter(t=>newTools.some(d=>d.id===t.id))]});
  drawTools();stationUpdate();if(!$('log').hidden)renderLog();toast('Restored '+fresh.length+' tests. Existing tests preserved.')
- }catch{toast('Restore incomplete. Check the register and available storage.')}
+ }catch{await refreshBook().catch(()=>{});toast('Restore incomplete. Check the register and available storage, then restore again.')}
  })
  }catch{modal('Backup could not be verified','<p>No records imported. Select an intact SandPatch backup or Finish day ZIP from this app.</p>')}
 }
@@ -226,12 +225,13 @@ function fieldStatus(){
  const unsafe=keptUnsafe();
  if(keptRows.size)items.push(['kept',unsafe?unsafe+(unsafe===1?' test':' tests')+' NOT stored. Keep open':'Photo not stored yet. Keep open','warn']);
  if(keptDraft)items.push(['draft','1 unsaved test','warn']);
+ if(arrivedPhotos.length)items.push(['arrived',arrivedPhotos.length+(arrivedPhotos.length===1?' photo':' photos')+' not measured','warn']);
  if(photoPrivate)items.push(['private','Private tab: tests are lost when closed','warn']);
  else if(isApple()&&!isPhoneApp())items.push(['install','Add to Home Screen first','warn']);
  items.push(['offline',offlineReady?'Works with no signal':'Not ready for no signal',offlineReady?'good':'warn']);
  dayPaint();
  box.innerHTML=items.map(([k,text,kind])=>'<button data-state="'+k+'" class="'+kind+'">'+esc(text)+'</button>').join('');
- box.querySelectorAll('button').forEach(b=>b.onclick=({install:installHelp,draft:draftOffer,private:privateHelp,kept:()=>{toast('Trying again…');keptRetry()}})[b.dataset.state]||storageMenu)
+ box.querySelectorAll('button').forEach(b=>b.onclick=({install:installHelp,draft:draftOffer,arrived:arrivedOffer,private:privateHelp,kept:()=>{toast('Trying again…');keptRetry()}})[b.dataset.state]||storageMenu)
 }
 function storageMenu(){
  modal('Device & backups','<h3>Offline access</h3><p id="offlineStatus"></p><button id="prepareOffline" class="btn full">'+(offlineReady?'Recheck offline files':'Prepare for offline use')+'</button><h3>Protect your records</h3><p>Tests, photos, road runs and profiles stay in this browser. Clearing site data or losing this device can remove them. Finish day on the start screen saves your form, the photos and a backup in one file.</p><div class="actions"><button class="btn dark" id="backupNow">Save backup</button><button class="btn" id="restoreNow">Restore backup</button></div><p id="backupMsg" role="status">Restore takes a backup or a Finish day ZIP, straight from where you saved it. Only restore your own files.</p><p class="toolNote">Excel includes every saved test. Download a fresh copy after changes. Use Export job for Excel and photos together. Keep a separate backup to restore the app.</p>');
@@ -249,4 +249,4 @@ const draftHeld=draftHold();draftHeld.catch(()=>{});
 window.addEventListener('pagehide',draftSave);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)draftSave()});
 
-storeData('getAll').then(rows=>{records=rows.sort((a,b)=>b.time-a.time);stationUpdate();syncExcel();return keptRecover().catch(()=>{}).then(draftRecover).then(photoProbe).then(dayRemind)}).catch(storageFailure);
+storeData('getAll').then(rows=>{records=rows.sort((a,b)=>b.time-a.time);stationUpdate();syncExcel();return keptRecover().catch(()=>{}).then(draftRecover).then(arrivedRecover).then(photoProbe).then(dayRemind)}).catch(storageFailure);

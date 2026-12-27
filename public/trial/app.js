@@ -15,7 +15,7 @@ const now=()=>{let d=new Date();return new Date(d.getTime()-d.getTimezoneOffset(
 const format=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—', cp=o=>JSON.parse(JSON.stringify(o)), show=p=>[(p[0]-view.x)*view.k+cw/2,(p[1]-view.y)*view.k+ch/2],source=p=>[clamp((p[0]-cw/2)/view.k+view.x,0,img.width),clamp((p[1]-ch/2)/view.k+view.y,0,img.height)];
 // Shown on the retake screen and kept with every photo, so a report from site
 // says which version it came from. Change it with every version put online.
-const APP_VERSION='27 Dec, 3';
+const APP_VERSION='28 Dec, 1';
 const persist=(k,v)=>{try{localStorage.setItem('trial:'+k,v)}catch{}},pref=k=>{try{return localStorage.getItem('trial:'+k)||''}catch{return ''}};
 function newState(name,sample){return {name,sample,vol:50,mm:100,manual:[null,null,null,null],tag:null,scale:null,ready:false,gps:null,position:'',lanes:2,centreLane:false,left:false,right:false,mixed:false,weak:[],axes:[],checked:false,mode:'auto',auto:false}}
 function snapshot(){historyStack.push(cp(m));if(historyStack.length>30)historyStack.shift();dirty=true;m.checked=false}
@@ -42,7 +42,7 @@ function draw(){
  if(hidden)return;
  const line=(a,b,col,l=2)=>{ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.strokeStyle=col;ctx.lineWidth=l;ctx.stroke()};
  function dot(p,c,r=5){ctx.beginPath();ctx.arc(...p,r,0,Math.PI*2);ctx.fillStyle=c;ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#fff';ctx.stroke()}
- function label(p,str,col){ctx.font='bold 12px Arial';let w=ctx.measureText(str).width+16,h=23,x=clamp(p[0]-w/2,3,cw-w-3),y=clamp(p[1]-h/2,3,ch-h-3);ctx.fillStyle='#10191fee';ctx.beginPath();ctx.roundRect(x,y,w,h,6);ctx.fill();ctx.fillStyle=col;ctx.textAlign='center';ctx.fillText(str,x+w/2,y+16)}
+ function label(p,str,col){ctx.font='bold 12px Arial';let w=ctx.measureText(str).width+16,h=23,x=clamp(p[0]-w/2,3,cw-w-3),y=clamp(p[1]-h/2,3,ch-h-3);ctx.fillStyle='#10191fee';ctx.beginPath();ctx.roundRect?ctx.roundRect(x,y,w,h,6):ctx.rect(x,y,w,h);ctx.fill();ctx.fillStyle=col;ctx.textAlign='center';ctx.fillText(str,x+w/2,y+16)}
  ctx.save();ctx.shadowColor='#0007';ctx.shadowBlur=3;
  if(!scaleMode&&m.axes.length){
  let ps=m.axes.map(a=>a[0]).concat(m.axes.map(a=>a[1])).map(show);
@@ -136,7 +136,7 @@ function run(mode='auto',series=null){
  let f= Math.min(1,1440/Math.max(img.width,img.height)),a=document.createElement('canvas');a.width=Math.round(f*img.width);a.height=Math.round(f*img.height);
  if(series){a.width=series.w;a.height=series.h;m.burst=series.audit;m.vol=m.synthetic?50:m.vol;m.name=m.synthetic?'Three-shot simulation':'Three-shot capture'}
  let g=a.getContext('2d');if(!series)g.drawImage(img,0,0,a.width,a.height);
- let res=series?series.scan:measurePhoto(g.getImageData(0,0,a.width,a.height).data,a.width,a.height,mode,false,{...m.tool,lens:usualLens(m.stated)?m.stated:null,strict:usualLens(m.stated)?0:1});
+ let res=series?series.scan:measurePhoto(g.getImageData(0,0,a.width,a.height).data,a.width,a.height,mode,false,{...m.tool,...photoView(img.width,img.height,usualLens(m.stated)?m.stated:null)});
  const convert=p=>[p[0]*img.width/a.width,p[1]*img.height/a.height];
  m.frame=res.frame;m.altered=false;m.frame.points=res.frame.points.map(convert);
  if(m.frame.valid){
@@ -228,7 +228,7 @@ function acceptFile(photo,sourceType,saved,series=null){
 function replace(fn){if(dirty&&!m.sample)confirmM('Replace unsaved test?','The current changes will be lost.','Replace',()=>{draftClear();fn()});else fn()}
 function example(){fetch('field.jpg').then(r=>r.blob()).then(b=>acceptFile(b,'sample')).catch(()=>toast('Example unavailable. Import a photograph.'))}
 on('sample',()=>replace(example));on('import',()=>$('file').click());
-for(let id of ['file','camera'])$(id).onchange=()=>{phoneOpen=false;let f=$(id).files[0];$(id).value='';if(!f)return;
+for(let id of ['file','camera'])$(id).onchange=()=>{phoneOpen=false;cameraNote(false);let f=$(id).files[0];$(id).value='';if(!f)return;
  // The camera button asked about an unsaved test before it opened the camera.
  if(id==='camera'&&!rulerNext)phoneShot(f);else replace(()=>acceptFile(f,id))};
 fields.forEach(k=>$(k).oninput=()=>{dirty=true;m.checked=false;stationUpdate();update();placeKeep()});
@@ -502,13 +502,38 @@ function status(r){return r.m.sample?'Example':!values(r.m).depth?'Retake':manua
 let logShown=60,logTimer;
 function renderLog(){
  objectURLs.forEach(s=>URL.revokeObjectURL(s));objectURLs=[];
- let rows=filtered();const all=rows;showStats(rows);$('count').textContent=rows.length+' test'+(rows.length===1?'':'s');$('csv').disabled=!rows.some(r=>!r.m.sample&&values(r.m).depth);
+ paintDeleted();let rows=filtered();const all=rows;showStats(rows);$('count').textContent=rows.length+' test'+(rows.length===1?'':'s');$('csv').disabled=!rows.some(r=>!r.m.sample&&values(r.m).depth);
  rows=rows.slice(0,logShown);
  // Three-shot tests hold a small preview. Loading every full photo can crash the phone.
  $('rows').innerHTML=rows.map((r,i)=>{let url=r.m.burst?.rows?.[r.m.burst.pick]?.preview||'';if(!url){url=URL.createObjectURL(r.blob);objectURLs.push(url)}
  return '<article class="summary"><img alt="Patch" loading="lazy" decoding="async" src="'+esc(url)+'"><div><b>'+esc(r.fields.road||(r.m.sample?'Example photo':r.id))+'</b><p>'+esc([r.fields.lot,r.m.route?(r.m.route.chain===''?'Stop '+(r.m.route.station+1):'Planned CH'):r.fields.direction,r.m.tool?.name,r.m.tool?.mark?'No. '+r.m.tool.mark:'',r.fields.chain?'CH '+r.fields.chain:'',r.m.position,r.fields.stone?'Existing '+stoneText(r.fields.stone):'',(r.fields.date||'').replace('T',' ')].filter(Boolean).join(' · '))+'</p><span class="pill">'+status(r)+'</span></div><strong>'+format(values(r.m).depth,2)+' mm</strong><button class="btn" data-act="open" data-n="'+i+'">Open</button><button class="btn" data-act="print" data-n="'+i+'">Report</button><button class="delete" data-act="del" data-n="'+i+'">Delete</button></article>'}).join('')||'<p class="empty">'+(records.length?'No matching tests.':'Saved field tests will appear here.')+'</p>';
  if(all.length>rows.length){const more=document.createElement('button');more.className='btn full';more.textContent='Show more ('+(all.length-rows.length)+')';more.onclick=()=>{logShown+=60;renderLog()};$('rows').append(more)}
- $('rows').querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{let i=+b.dataset.n,r=rows[i];if(b.dataset.act==='open')replace(()=>acceptFile(r.blob,'saved',r));else if(b.dataset.act==='print'){const url=URL.createObjectURL(r.blob);objectURLs.push(url);report(r,url)}else confirmM('Delete test?','This removes the saved readings and photo from this browser.','Delete',async()=>{try{await storeData('delete',r.id);if(recordId===r.id)recordId=null;await refreshBook();openLog()}catch{toast('Could not delete test.')}})})
+ $('rows').querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{let i=+b.dataset.n,r=rows[i];if(b.dataset.act==='open')replace(()=>acceptFile(r.blob,'saved',r));else if(b.dataset.act==='print'){const url=URL.createObjectURL(r.blob);objectURLs.push(url);report(r,url)}else deleteTest(r)})
+}
+// The deleted test stays in memory, photo and all, until the next one is deleted
+// or the app is closed. That is long enough to notice the wrong one went.
+let lastDeleted=null;
+function deleteTest(r){
+ const depth=values(r.m).depth;
+ confirmM('Delete this test?',testName(r)+(depth?', '+format(depth,2)+' mm':'')+', '+String(r.fields.date||'').replace('T',' ')+'. Its readings and photo are removed from this phone.','Delete',async()=>{
+  try{
+   if(keptRows.has(r.id))return toast('This photo is still being stored. Try again in a moment.');
+   const bytes=await photoRead(r.blob);
+   await storeData('delete',r.id);if(recordId===r.id)recordId=null;
+   lastDeleted=bytes?{...r,blob:photoMade(bytes,r.blob.type)}:null;await refreshBook();openLog()
+  }catch{toast('Could not delete test.')}
+ })
+}
+async function undoDelete(){
+ const r=lastDeleted;if(!r||busy)return;
+ try{
+  if(await storeData('get',r.id))return toast('That spot has a new test by now. Delete the new one first to bring this one back.');
+  await storeRow('add',r);lastDeleted=null;await refreshBook();openLog();toast('Test is back.')
+ }catch(e){console.error(e);toast('Could not bring the test back. Try again.')}
+}
+function paintDeleted(){
+ $('undoBar').hidden=!lastDeleted;
+ if(lastDeleted){$('undoText').textContent='Deleted: '+testName(lastDeleted);on('undoDelete',undoDelete)}
 }
 async function openLog(){
  $('work').hidden=true;$('log').hidden=false;$('register').classList.add('on');$('analyse').classList.remove('on');$('query').value='';window.scrollTo(0,0);
@@ -520,7 +545,7 @@ function dataRow(r){
  return {id:r.id,status:status(r),capture_mode:m.burst?.mode||'Single photo',burst_status:m.burst?compareBurst(m.burst.rows,m.vol).reason:'',max_axis_range_mm:m.burst&&v.depth&&!v.hand?format(Math.max(...(compareBurst(m.burst.rows,m.vol).spread||[])),3):'',depth_range_mm:m.burst&&v.depth&&!v.hand?format(compareBurst(m.burst.rows,m.vol).depthRange,3):'',...f,stop_no:m.route?.chain===''?m.route.station+1:'',chain_source:m.route?(m.route.chain===''?'Numbered stop':'Run plan'):'',position:m.position,existing_stone_mm:stoneSize(stone),existing_surface:stoneSurface(stone),texture_1dp_mm:texture1(v.depth),lat:m.gps?.lat,lon:m.gps?.lon,gps_source:m.gps?.source,accuracy_m:m.gps?.acc,gps_time:m.gps?.at,volume_mL:m.vol,...toolColumns(m.tool),...Object.fromEntries(v.ds.map((v,i)=>['D'+(i+1)+'_mm',format(v,3)])),mean_mm:format(v.mean,3),spreader_mean_mm:spreaderMean(m)?format(spreaderMean(m),3):'',spreader_uncorrected_mm:spreaderPlain(m)?format(spreaderPlain(m),3):'',spreader_correction:spreaderPlain(m)&&photoTrim.spreader!==1?'x '+photoTrim.spreader:'',MTD_mm:format(v.depth,3),manual_axes:m.manual.map((x,i)=>x?'D'+(i+1):'').filter(Boolean).join(' '),scale:v.hand?'Manual':m.frame?.valid?(m.frame.spreader?'Spreader in the patch':m.frame.compact?'Two 64 mm targets':'340 mm frame'):'Unverified',frame_error_mm:format(m.frame?.residual,2),source:v.hand?'Manual':v.depth?m.frame?.spreader?'Spreader photo (not proven)':'Photo (experimental)':'Withheld',reason:v.hand?'':v.gate,lighting_mode:m.mode,photo:m.name}
 }
 on('csv',()=>{
- const arr=filtered().filter(r=>!r.m.sample&&values(r.m).depth).map(dataRow);if(!arr.length)return;
+ const rows=filtered().filter(r=>!r.m.sample&&values(r.m).depth),checks=checkColumn(rows),arr=rows.map(r=>({...dataRow(r),please_check:checks.get(r.id)||''}));if(!arr.length)return;
  const cell=x=>{let s=String(x??'');if(/^[\s]*[=+@-]/.test(s)&&!Number.isFinite(Number(s)))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
  let csv=[Object.keys(arr[0]),...arr.map(Object.values)].map(row=>row.map(cell).join(',')).join('\r\n');
  offerFile(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}),'.csv','CSV ready',arr.length+' readings.')

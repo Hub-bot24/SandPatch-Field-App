@@ -29,7 +29,9 @@ const reasons={
  outline:['Base not clear','The edge of the spreader\'s base could not be read. Wipe any sand off the base and retake.'],
  bright:['Sand too bright','Nearly all of the sand is burnt out to plain white in the photo, so its edge cannot be trusted. Retake with the phone a little lower, so the sand fills more of the picture and the camera darkens it.'],
  cut:['Patch runs out of the photo','Lift the phone higher, so that all of the sand is in the photo with road showing around it, and retake.'],
+ small:['Patch too small','The sand is hardly wider than the spreader, so a photo cannot measure it. Measure this patch four ways with a ruler and type the readings in.'],
  shape:['Edge not clear','Centre the patch and keep hands and tools off the edge, then retake. Or tap a diameter below and type your ruler readings.'],
+ damp:['Sand looks damp','The rim of the sand is dark, as damp sand is, so a photo cannot show where it ends. Measure this patch four ways with a ruler and type the readings in.'],
  edge:['Check edges','One or more edges could not be read. Clear anything lying on them and retake. Or tap a diameter below and type your ruler readings.'],
  spacing:['Confirm scale','Measure your printed target before a depth is shown.'],
  screened:['Photo result','Experimental result. Check the four axes against independent field readings before QA use.']

@@ -15,7 +15,7 @@
 //     light. In the stored photo values, blur moves a half-way edge towards
 //     the dark side, which makes the base read small and the sand read big.
 const spreaderDefaults={pad:75.1,disc:75.1,base:8.4,height:74,tube:34.2};
-const spreaderLimits={view:10,aim:6,rms:.16,half:.09,loose:.12,rim:.9,refit:.12,metal:225,support:.45,gap:130,minRadius:45,hole:.86,sandy:.04,sandyOnly:.07,slight:.025,tubeLow:.962,rough:.07,clear:.47,tubeSeen:.28,lens:.601};
+const spreaderLimits={view:10,aim:6,rms:.16,half:.09,loose:.12,rim:.9,refit:.12,metal:225,support:.45,gap:130,minRadius:45,hole:.86,sandyOnly:.07,near:.03,faint:.06,usual:.07,stated:[.9,1.13],unstated:[.88,1.25],slight:.025,tubeLow:.962,rough:.07,clear:.47,tubeSeen:.28,lens:.601};
 const LINEAR=(()=>{const t=new Float32Array(256);for(let i=0;i<256;i++)t[i]=255*Math.pow(i/255,2.2);return t})();
 function linearGray(data,w,h){
  const g=new Float32Array(w*h);
@@ -73,7 +73,7 @@ function relight(data,w,h){
  const zone=new Uint8Array(n);
  for(let y=2;y<H-2;y++)for(let x=2;x<W-2;x++){
   const i=y*W+x;if(part[i]<.35||part[i]>.65)continue;
-  const s=Math.hypot(part[i+2]-part[i-2],part[i+2*W]-part[i-2*W])/4;if(s<.01)continue;
+  const s=hypot(part[i+2]-part[i-2],part[i+2*W]-part[i-2*W])/4;if(s<.01)continue;
   const r=Math.round(clamp(2.5/s,3,16));
   for(let j=Math.max(0,y-r);j<=Math.min(H-1,y+r);j++)for(let k=Math.max(0,x-r);k<=Math.min(W-1,x+r);k++)if((j-y)*(j-y)+(k-x)*(k-x)<=r*r)zone[j*W+k]=1
  }
@@ -81,7 +81,7 @@ function relight(data,w,h){
  const g=blur(gray,W,H,1),pairs=[],inside=(x,y)=>x>=1&&y>=1&&x<W-1&&y<H-1,cell=(x,y)=>Math.round(y)*W+Math.round(x);
  for(let y=3;y<H-3;y+=2)for(let x=3;x<W-3;x+=2){
   const i=y*W+x;if(part[i]<.3||part[i]>.7)continue;
-  const gx=part[i+2]-part[i-2],gy=part[i+2*W]-part[i-2*W],s=Math.hypot(gx,gy);if(s<.05)continue;
+  const gx=part[i+2]-part[i-2],gy=part[i+2*W]-part[i-2*W],s=hypot(gx,gy);if(s<.05)continue;
   const ux=gx/s,uy=gy/s;let a=1,b=1;
   while(a<26&&inside(x+ux*a,y+uy*a)&&zone[cell(x+ux*a,y+uy*a)])a++;
   while(b<26&&inside(x-ux*b,y-uy*b)&&zone[cell(x-ux*b,y-uy*b)])b++;
@@ -150,7 +150,7 @@ function spreaderCandidates(lin,w,h){
  const g=q>1?blur(small,W,H,1):small,short=Math.min(W,H),low=Math.max(4,Math.round(short*.035)),high=Math.round(short*.17);
  const votes=new Float32Array(W*H),edges=[],m=Math.round(short*.06);
  for(let y=m;y<H-m;y++)for(let x=m;x<W-m;x++){
-  const i=y*W+x,gx=g[i+1]-g[i-1],gy=g[i+W]-g[i-W],s=Math.hypot(gx,gy);
+  const i=y*W+x,gx=g[i+1]-g[i-1],gy=g[i+W]-g[i-W],s=hypot(gx,gy);
   if(s<14||s<.16*(g[i]+20))continue;
   const ux=gx/s,uy=gy/s,k=Math.min(1,s/60);edges.push([x,y,ux,uy,k]);
   for(let r=low;r<=high;r++){
@@ -164,7 +164,7 @@ function spreaderCandidates(lin,w,h){
   if(!best)break;
   const cx=at%W,cy=at/W|0,ring=new Float32Array(high+3);
   for(const [x,y,ux,uy,k] of edges){
-   const dx=x-cx,dy=y-cy,r=Math.hypot(dx,dy);
+   const dx=x-cx,dy=y-cy,r=hypot(dx,dy);
    if(r>=low&&r<=high&&(dx*ux+dy*uy)/r>.9)ring[Math.round(r)]+=k/r
   }
   const sum=Array.from(ring,(v,i)=>v+(ring[i-1]||0)+(ring[i+1]||0)),top=Math.max(...sum);
@@ -232,7 +232,7 @@ function fitEllipse(points,cx,cy,r){
  const v=solve(M);if(!v)return null;
  const [a,b,c,d,e]=v,P=1-a,Q=-b,R=1+a,det=P*R-Q*Q;if(!(det>0))return null;
  const ox=(c/2*R-d/2*Q)/det,oy=(d/2*P-c/2*Q)/det,k=e+P*ox*ox+2*Q*ox*oy+R*oy*oy;if(!(k>0))return null;
- const m=(P+R)/2,s=Math.hypot((P-R)/2,Q);
+ const m=(P+R)/2,s=hypot((P-R)/2,Q);
  return {cx:cx+ox*r,cy:cy+oy*r,P:P/k/(r*r),Q:Q/k/(r*r),R:R/k/(r*r),major:r*Math.sqrt(k/(m-s)),minor:r*Math.sqrt(k/(m+s))}
 }
 const ellipseOff=(e,x,y)=>{const dx=x-e.cx,dy=y-e.cy;return Math.sqrt(e.P*dx*dx+2*e.Q*dx*dy+e.R*dy*dy)-1};
@@ -273,14 +273,14 @@ function tubeTop(lin,w,h,e,need=22,even=false,size=0){
  for(let y=0;y<N;y++)for(let x=0;x<N;x++)g[y*N+x]=Math.sqrt(lin[(y0+y)*w+x0+x]/255)*255;
  // In shade the metal is dim: bring the brightest of the spreader's top up
  // to what it shows in the open, so the same tests apply.
- const tops=[];for(let y=0;y<N;y+=2)for(let x=0;x<N;x+=2)if(Math.hypot(x-half,y-half)<R*.8)tops.push(g[y*N+x]);
- tops.sort((a,b)=>a-b);const level=tops[Math.floor(tops.length*.97)],lift=clamp(spreaderLimits.metal/(level+1),1,8);
+ const tops=[];for(let y=0;y<N;y+=2)for(let x=0;x<N;x+=2)if(hypot(x-half,y-half)<R*.8)tops.push(g[y*N+x]);
+ const ranked=Float32Array.from(tops).sort(),level=ranked[Math.floor(tops.length*.97)],lift=clamp(spreaderLimits.metal/(level+1),1,8);
  if(even){
   // The brightest metal in each cell, spread smoothly between the cells.
   const C=Math.max(6,Math.round(R*.2)),n=Math.ceil(N/C)+1,cells=new Float32Array(n*n);
   for(let v=0;v<n;v++)for(let u=0;u<n;u++){
-   const seen=[];for(let y=Math.max(0,(v-1)*C);y<Math.min(N,(v+1)*C);y+=2)for(let x=Math.max(0,(u-1)*C);x<Math.min(N,(u+1)*C);x+=2)if(Math.hypot(x-half,y-half)<R*.95)seen.push(g[y*N+x]);
-   seen.sort((a,b)=>a-b);cells[v*n+u]=seen.length?seen[Math.floor(seen.length*.95)]:level
+   const seen=[];for(let y=Math.max(0,(v-1)*C);y<Math.min(N,(v+1)*C);y+=2)for(let x=Math.max(0,(u-1)*C);x<Math.min(N,(u+1)*C);x+=2)if(hypot(x-half,y-half)<R*.95)seen.push(g[y*N+x]);
+   cells[v*n+u]=seen.length?Float32Array.from(seen).sort()[Math.floor(seen.length*.95)]:level
   }
   for(let y=0;y<N;y++)for(let x=0;x<N;x++){
    const u=x/C,v=y/C,a=Math.floor(u),b=Math.floor(v),p=u-a,q=v-b,k=b*n+a;
@@ -290,10 +290,10 @@ function tubeTop(lin,w,h,e,need=22,even=false,size=0){
  }else if(lift>1)for(let i=0;i<g.length;i++)g[i]*=lift;
  const s=blur(g,N,N,1),votes=new Float32Array(N*N),low=Math.round(R*(size?size*.78:.34)),high=Math.round(R*(size?size*1.08:.68)),edges=[];
  for(let y=2;y<N-2;y++)for(let x=2;x<N-2;x++){
-  if(Math.hypot(x-half,y-half)>R*1.26)continue;
-  const i=y*N+x,gx=s[i+1]-s[i-1],gy=s[i+N]-s[i-N],m=Math.hypot(gx,gy);
+  if(hypot(x-half,y-half)>R*1.26)continue;
+  const i=y*N+x,gx=s[i+1]-s[i-1],gy=s[i+N]-s[i-N],m=hypot(gx,gy);
   if(m<5||m<.07*(s[i]+20))continue;
-  const ux=gx/m,uy=gy/m,k=Math.min(1,m/30),dx=x-half,dy=y-half,d=Math.hypot(dx,dy);
+  const ux=gx/m,uy=gy/m,k=Math.min(1,m/30),dx=x-half,dy=y-half,d=hypot(dx,dy);
   // The base's own outline is not the tube.
   if(d>R*.88&&d<R*1.14&&Math.abs(dx*ux+dy*uy)>d*.9)continue;
   edges.push([x,y,ux,uy,k]);
@@ -304,26 +304,28 @@ function tubeTop(lin,w,h,e,need=22,even=false,size=0){
   }
  }
  const v=blur(votes,N,N,2);let best=0,at=0;
- for(let i=0;i<v.length;i++)if(v[i]>best&&Math.hypot(i%N-half,(i/N|0)-half)<R*.8){best=v[i];at=i}
+ for(let i=0;i<v.length;i++)if(v[i]>best&&hypot(i%N-half,(i/N|0)-half)<R*.8){best=v[i];at=i}
  if(!best)return null;
  let cx=at%N,cy=at/N|0;
  // Radius of the strongest ring about that centre, then its centre by fit.
  const ring=new Float32Array(high+3);
- for(const [x,y,ux,uy,k] of edges){const dx=x-cx,dy=y-cy,r=Math.hypot(dx,dy);if(r>=low&&r<=high&&Math.abs(dx*ux+dy*uy)/r>.92)ring[Math.round(r)]+=k/r}
+ for(const [x,y,ux,uy,k] of edges){const dx=x-cx,dy=y-cy,r=hypot(dx,dy);if(r>=low&&r<=high&&Math.abs(dx*ux+dy*uy)/r>.92)ring[Math.round(r)]+=k/r}
  let top=0,r1=0;for(let r=low;r<=high;r++){const t=ring[r-1]+ring[r]+ring[r+1];if(t>top){top=t;r1=r}}
- const near=edges.filter(([x,y,ux,uy])=>{const dx=x-cx,dy=y-cy,r=Math.hypot(dx,dy);return Math.abs(r-r1)<2.5&&Math.abs(dx*ux+dy*uy)/r>.92});
+ const near=edges.filter(([x,y,ux,uy])=>{const dx=x-cx,dy=y-cy,r=hypot(dx,dy);return Math.abs(r-r1)<2.5&&Math.abs(dx*ux+dy*uy)/r>.92});
  const bins=new Set(near.map(([x,y])=>Math.floor((Math.atan2(y-cy,x-cx)+Math.PI)/(2*Math.PI)*36)%36));
  if(bins.size<need||near.length<40)return null;
  const f=fitEllipse(near,cx,cy,r1);
- if(f&&Math.hypot(f.cx-cx,f.cy-cy)<4&&f.minor/f.major>.85){cx=f.cx;cy=f.cy}
+ if(f&&hypot(f.cx-cx,f.cy-cy)<4&&f.minor/f.major>.85){cx=f.cx;cy=f.cy}
  return {x:x0+cx,y:y0+cy,radius:r1,support:bins.size/36}
 }
 // Size of the tube's top ring against the size the base says it should have, 1
 // when they agree. Sand on the rim of the base makes the base look small and
 // the whole patch read big, but it cannot lie on the top of the tube. The outer
 // edge and the hole are looked for together, in every direction, whatever is
-// brighter. `R` is the radius to expect, in pixels.
-function tubeSize(lin,w,h,rim,R){
+// brighter. `R` is the radius to expect, in pixels. From high up the hole's edge
+// can pass for the tube's. No lens makes the tube look smaller than `low`, so
+// then the ring around it is taken, if it shows nearly as well.
+function tubeSize(lin,w,h,rim,R,low=0){
  const at=sampler(lin,w,h),score=(x,y,r,n)=>{
   let sum=0;
   for(let j=0;j<n;j++){
@@ -333,14 +335,24 @@ function tubeSize(lin,w,h,rim,R){
   }
   return sum/n
  };
- let best=[-1];const u=R/85;
- for(let k=.86;k<=1.2;k+=.01)for(let y=-6;y<=6;y+=2)for(let x=-6;x<=6;x+=2){const s=score(rim.x+x*u,rim.y+y*u,R*k,60);if(s>best[0])best=[s,k,x,y]}
+ const u=R/85,search=(least,most)=>{
+ let best=[-1];
+ for(let k=least;k<=most;k+=.01)for(let y=-6;y<=6;y+=2)for(let x=-6;x<=6;x+=2){const s=score(rim.x+x*u,rim.y+y*u,R*k,60);if(s>best[0])best=[s,k,x,y]}
  for(const [dk,d] of [[.004,1],[.0015,.5]]){
   const [,k,x,y]=best;best=[-1];
   for(let i=-3;i<=3;i++)for(let b=-2;b<=2;b++)for(let a=-2;a<=2;a++){const s=score(rim.x+(x+a*d)*u,rim.y+(y+b*d)*u,R*(k+i*dk),120);if(s>best[0])best=[s,k+i*dk,x+a*d,y+b*d]}
  }
+  return best
+ };
+ const best=search(.86,1.2);
+ if(best[1]<low){
+  const ring=search(low,1.06),ratio=best[1]/ring[1];
+  if(ring[0]>.8*best[0]&&ring[1]>low&&ratio>spreaderLimits.hole-.03&&ratio<spreaderLimits.hole+.06)return {size:ring[1],score:ring[0],hole:true}
+ }
  return {size:best[1],score:best[0]}
 }
+// The size the tube has against the base for a view `v` times the one assumed.
+const tubeAt=(v,D,height)=>v*(D-height)/(v*D-height);
 // In sun the tube throws a dark band across the sand, pointing away from the
 // sun. Returns its direction in radians, or null when there is none.
 function shadowSide(at,e){
@@ -358,7 +370,7 @@ function shadowSide(at,e){
  if(best<3||best>18)return null;
  return (at0+(best-1)/2)*2*Math.PI/n
 }
-const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],norm=a=>Math.hypot(...a);
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],norm=a=>hypot(...a);
 // Which way the base faces, from where the top of the tube is seen. The top
 // sits `rise` mm from the disc centre P along the direction being solved for.
 function facing(P,ray,rise){
@@ -368,20 +380,20 @@ function facing(P,ray,rise){
  return ray.map((v,i)=>(t*v-P[i])/rise)
 }
 function spreaderPose(steps,rim,e,w,h,dims,rays,shade=null,lens=null){
- const f=spreaderLimits.lens*(dims.lens||1)*Math.hypot(w,h),ox=w/2,oy=h/2;
+ const f=spreaderLimits.lens*(dims.lens||1)*hypot(w,h),ox=w/2,oy=h/2;
  const rTop=(dims.disc||dims.pad)/2,rPad=dims.pad/2,base=dims.base,rise=dims.height;
  const rayOf=(x,y)=>[(x-ox)/f,(y-oy)/f,1],rimRay=rayOf(rim.x,rim.y);
  // Distance outside the nearest of: the top of the disc, the pad on the
  // sand and, when `q` holds a shift, the disc's shadow on the sand. In mm.
  const off=(q,n,x,y)=>{
   const d=rayOf(x,y),nd=dot(n,d),np=dot(n,q),t1=np/nd,t2=(np-base)/nd;
-  const a=Math.hypot(t1*d[0]-q[0],t1*d[1]-q[1],t1*d[2]-q[2])-rTop;
+  const a=hypot(t1*d[0]-q[0],t1*d[1]-q[1],t1*d[2]-q[2])-rTop;
   const bx=t2*d[0]-q[0]+base*n[0],by=t2*d[1]-q[1]+base*n[1],bz=t2*d[2]-q[2]+base*n[2];
-  const b=Math.hypot(bx,by,bz)-rPad;
+  const b=hypot(bx,by,bz)-rPad;
   if(q.length<5)return Math.min(a,b);
   // Shift along two fixed directions; only its part in the sand plane counts.
   const k=q[3]*n[0]+q[4]*n[1],sx=q[3]-k*n[0],sy=q[4]-k*n[1],sz=-k*n[2];
-  return Math.min(a,b,Math.hypot(bx-sx,by-sy,bz-sz)-rTop)
+  return Math.min(a,b,hypot(bx-sx,by-sy,bz-sz)-rTop)
  };
  const z0=f*rTop/e.major;let P=[(e.cx-ox)/f*z0,(e.cy-oy)/f*z0,z0];
  if(lens)P.push(lens[0],lens[1]);
@@ -412,7 +424,7 @@ function spreaderPose(steps,rim,e,w,h,dims,rays,shade=null,lens=null){
    const step=solve(A);if(!step)return {issue:'outline'};
    P=P.map((v,k)=>v+step[k]);n=facing(P,rimRay,rise);
    if(!n||!(P[2]>50))return {issue:'tubeAngle'};
-   if(Math.hypot(...step)<.002)break
+   if(hypot(...step)<.002)break
   }
   // One step per ray: the one nearest the model.
   const nearest=new Map();
@@ -426,7 +438,7 @@ function spreaderPose(steps,rim,e,w,h,dims,rays,shade=null,lens=null){
  }
  const seen=new Set(use.map(s=>s[3]));let gap=0,run=0;
  for(let j=0;j<2*rays;j++){run=seen.has(j%rays)?0:run+1;gap=Math.max(gap,run)}
- const shift=lens?Math.hypot(P[3],P[4]):0;P=P.slice(0,3);
+ const shift=lens?hypot(P[3],P[4]):0;P=P.slice(0,3);
  const view=Math.acos(clamp(-dot(n,P)/norm(P),-1,1))*180/Math.PI;
  return {P,n,f,rms,shift,shaded:shade!==null,support:seen.size/rays*(shade!==null?2.1:1),gap:Math.min(gap,rays)*360/rays,view,distance:norm(P)}
 }
@@ -434,6 +446,8 @@ function spreaderPose(steps,rim,e,w,h,dims,rays,shade=null,lens=null){
 // printed 340 mm frame: `corners` are where a 340 mm square lying on the sand,
 // centred under the spreader, would appear in the photo.
 function spreaderFrame(data,w,h,dims){
+ // Where the spreader stands, when wholeFit has already found it.
+ const given=dims?.given;
  dims={...spreaderDefaults,...Object.fromEntries(Object.entries(dims||{}).filter(([k,v])=>v>0))};
  const fail=(issue,extra)=>({valid:false,spreader:true,count:0,points:[],issue,...extra});
  // The tube is read in the photo as taken: evening out the light flattens
@@ -446,12 +460,15 @@ function spreaderFrame(data,w,h,dims){
  // Try each rough position in full and keep the widest outline that passes.
  // Rings inside the base (the tube, its hole, sand lying on the disc) can
  // look like a smaller base, but only the real one has nothing wider.
- let best=null,worst=null;
+ let best=null,worst=null,sure=false;
+ // The size of the tube's top against what the base says. A lens draws a ring
+ // bigger away from the middle of the picture: 5% at 15 degrees.
+ const tubeOf=({pose,rim})=>{const q=hypot(rim.x-w/2,rim.y-h/2)/pose.f;return tubeSize(raw,w,h,rim,pose.f*dims.tube/2/(pose.distance-dims.height)*(1+q*q)**.75,tubeAt(1.3,pose.distance,dims.height))};
  const rings=[],rims=[],leaning=[];
  const search=(lin,seeds=spreaderCandidates(lin,w,h))=>{
  const at=sampler(lin,w,h),tried=[];
  for(const [cx,cy,r0] of seeds){
-  if(tried.some(t=>Math.hypot(t[0]-cx,t[1]-cy)<r0*.12&&Math.abs(t[2]-r0)<r0*.12))continue;
+  if(tried.some(t=>hypot(t[0]-cx,t[1]-cy)<r0*.12&&Math.abs(t[2]-r0)<r0*.12))continue;
   tried.push([cx,cy,r0]);
   const first=roughOutline(outlineSteps(at,cx,cy,r0,rays),cx,cy,r0,rays);
   if(!first)continue;
@@ -465,8 +482,8 @@ function spreaderFrame(data,w,h,dims){
   // In hard shadow the shaded half of the ring is faint, so half a ring will do.
   // Read twice, as taken and with each part of the metal brought up by itself;
   // the ring seen in more directions counts.
-  const height=spreaderLimits.lens*(dims.lens||1)*Math.hypot(w,h)*(dims.disc||dims.pad)/2/e.major,ringSize=dims.tube/(dims.disc||dims.pad)*height/Math.max(60,height-dims.height);
-  const same=rims.find(o=>Math.hypot(o.e.cx-e.cx,o.e.cy-e.cy)<1.5&&Math.abs(o.e.major-e.major)<2);
+  const height=spreaderLimits.lens*(dims.lens||1)*hypot(w,h)*(dims.disc||dims.pad)/2/e.major,ringSize=dims.tube/(dims.disc||dims.pad)*height/Math.max(60,height-dims.height);
+  const same=rims.find(o=>hypot(o.e.cx-e.cx,o.e.cy-e.cy)<1.5&&Math.abs(o.e.major-e.major)<2);
   let rim=same?.rim;
   if(!same){
    rim=tubeTop(raw,w,h,e,lit?18:22,true,ringSize);
@@ -495,67 +512,97 @@ function spreaderFrame(data,w,h,dims){
   if(pose.view>spreaderLimits.view){if(pose.rms<spreaderLimits.loose&&pose.gap<=60)leaning.push(e);note('angle',info);continue}
   // A poor fit on a leaning view is put down to the lean first.
   if(pose.rms>spreaderLimits.rms||pose.support<spreaderLimits.support||pose.gap>(pose.shaded?230:spreaderLimits.gap)){note(pose.view>spreaderLimits.aim?'angle':'outline',info);continue}
-  if(!best||e.major>best.e.major)best={e,pose,info,point,rim}
+  if(!best||e.major>best.e.major)best={e,pose,info,point,rim};
+  // A clean outline with the tube's top above it in the right proportion can
+  // only be the base, so nothing else needs to be looked at.
+  if(best.e===e&&pose.rms<=spreaderLimits.rough&&pose.gap<=60){
+   best.tube=tubeOf(best);
+   if(best.tube.score>=spreaderLimits.clear&&Math.abs(best.tube.size-1)<=spreaderLimits.near){sure=true;return}
+  }
  }
  };
+ if(given){
+  const {P,n,f,view,distance,point,rim,score}=given,major=f*(dims.disc||dims.pad)/2/distance;
+  if(Math.min(point[0],point[1],w-point[0],h-point[1])<major*1.3)return fail('offCentre');
+  best={e:{major},pose:{P,n,f,view,distance,rms:0},info:{shadow:shadowSide(sampler(lit?linearGray(data,w,h):raw,w,h),{cx:point[0],cy:point[1],major}),view,rms:0,support:1,gap:0,distance,outline:major,rim:[rim.x,rim.y],whole:+score.toFixed(2)},point,rim};
+  // The two rings of the spreader have to agree on how far away it is.
+  const D=distance,q=hypot(rim.x-w/2,rim.y-h/2)/f,tube=tubeSize(raw,w,h,rim,f*dims.tube/2/(D-dims.height)*(1+q*q)**.75);
+  best.info.tube=[+tube.size.toFixed(3),+tube.score.toFixed(2)];best.info.lens=+given.lens.toFixed(3);
+  // On a lean the ring is no circle and comes out a little small.
+  const [least,most]=wholeLimits.lens,wide=given.lens/(dims.lens||1);let sound=tube.size<=1+spreaderLimits.near&&tube.size>=.945&&(dims.trust>1||wide>=least&&wide<=most);
+  // A wider lens than expected can also be sand on the rim. Then the outline
+  // by itself has to be clean, and as large as the whole says.
+  if(sound&&wide<wholeLimits.wide&&!(dims.trust>1)){
+   const at=sampler(raw,w,h),steps=outlineSteps(at,...point,major,rays),e=roughOutline(steps,...point,major,rays),pose=e&&spreaderPose(steps,rim,e,w,h,{...dims,lens:given.lens},rays,shadowSide(at,e));
+   sound=!!pose&&!pose.issue&&pose.rms<=spreaderLimits.half&&Math.abs(pose.distance/distance-1)<.02
+  }
+  if(!sound)return fail('outline',{points:[point],...best.info})
+ }else{
  // With a hard shadow the base is looked for in the evened-out copy first,
  // then in the photo as taken: each loses the outline in different places.
  search(lit?linearGray(data,w,h):raw);
  // Either copy can lose the base and keep only the tube, so both are searched
  // and the widest outline is taken.
- if(lit)search(raw);
+ if(lit&&!sure)search(raw);
  // Only the tube was found, or perhaps only the tube: the base is the wider ring around it, up to half
  // its own radius to one side on a leaning view.
  // A ring that passes but fits loosely may still be the tube, so the wider one
  // is looked for then too.
- if(!best||best.pose.rms>spreaderLimits.half||best.pose.gap>60){
+ if(!sure&&(!best||best.pose.rms>spreaderLimits.half||best.pose.gap>60)){
   const seeds=[];
-  for(const e of rings.filter((e,i)=>(!best||e===best.e)&&e.major>40&&rings.findIndex(o=>Math.hypot(o.cx-e.cx,o.cy-e.cy)<8&&Math.abs(o.major-e.major)<8)===i).slice(0,3)){
+  for(const e of rings.filter((e,i)=>(!best||e===best.e)&&e.major>40&&rings.findIndex(o=>hypot(o.cx-e.cx,o.cy-e.cy)<8&&Math.abs(o.major-e.major)<8)===i).slice(0,3)){
    const r=e.major*1.6;seeds.push([e.cx,e.cy,r]);
    for(let j=0;j<8;j++)seeds.push([e.cx+.4*r*Math.cos(j*Math.PI/4),e.cy+.4*r*Math.sin(j*Math.PI/4),r])
   }
   if(seeds.length)search(raw,seeds)
  }
+ }
  // A wider base seen at too much of a lean means the smaller ring is its tube.
- if(best&&leaning.some(e=>e.major>1.25*best.e.major&&Math.hypot(e.cx-best.e.cx,e.cy-best.e.cy)<.6*e.major))return fail('angle',{points:[best.point],...best.info,rim:null});
+ if(best&&leaning.some(e=>e.major>1.25*best.e.major&&hypot(e.cx-best.e.cx,e.cy-best.e.cy)<.6*e.major))return fail('angle',{points:[best.point],...best.info,rim:null});
  // A loose fit with a gap in it is not trusted: a small part of the tube and
  // its shadow can pass for the base and give a size half as wide again.
  if(best&&best.pose.rms>spreaderLimits.loose&&best.pose.gap>60)return fail('outline',{points:[best.point],...best.info});
  if(!best)return worst?worst.out:fail('noSpreader');
  const {pose,info,point,rim}=best;
- // Sand on the rim makes the base look small. The top of the tube shows it and
- // then gives the phone's height instead, which sets the scale. A camera with a
- // wider view than the usual 26 mm lens moves this figure up too, by about .04 at
- // 24 mm, and leaves the base's outline clean. `dims.lens` is the view of this
- // phone, learnt from its own saved tests (see learntLens); it is taken into
- // account above, so then a small difference is sand. Before it is known, a small
- // one with a clean outline can be either, and the scale is set half-way: that
- // is within about 2.5% whichever it was. Clean bases read .973 to 1.018. Glare
- // or pale sand around the rim can give less: the scale is then left alone, or
- // refused far below when the view is known.
- {
-  const D=pose.distance,q=Math.hypot(rim.x-w/2,rim.y-h/2)/pose.f,L=spreaderLimits;
-  // A lens draws a ring bigger away from the middle of the picture: 5% at 15 degrees.
-  const tube=tubeSize(raw,w,h,rim,pose.f*dims.tube/2/(D-dims.height)*(1+q*q)**.75);
+ // The base sets the size. The top of the tube, a known height above it, then
+ // shows how wide the lens sees, so any phone will do and the photo need not say
+ // which lens took it. `dims.lens` is the view to start from, 1 for a 26 mm
+ // lens, and `dims.trust` how sure that is: 2 learnt from this phone's own saved
+ // tests (see learntLens), 1 stated by the photo, otherwise a plain guess.
+ // Sand on the rim makes the base look small and also changes the tube's
+ // proportion to it, but it leaves the outline rough.
+ if(!given){
+  const D=pose.distance,L=spreaderLimits,tube=best.tube||tubeOf(best);
   info.tube=[+tube.size.toFixed(3),+tube.score.toFixed(2)];
   // Where glare hides the base, the tube can pass for it and the patch then
   // reads half as wide again. It has no tube of its own standing on it.
   if(tube.score<L.tubeSeen)return fail('angle',{points:[point],...info,rim:null});
   // The view this picture would have if there is no sand on the rim.
-  const over=tube.size-1,view=dims.height*tube.size/(dims.height+D*over);
-  if(tube.score>=L.clear&&view>.5&&view<2)info.lens=+(view*(dims.lens||1)).toFixed(3);
-  // A photo that does not state its lens may be zoomed, which looks like sand on
-  // the rim or the other way round. So nothing is corrected, and a figure that
-  // does not fit the plain 1x view gives no reading.
-  if(dims.strict&&(over>.03||over<-.03))return fail('zoom',{points:[point],...info});
-  if(dims.lens&&tube.size<L.tubeLow)return fail('outline',{points:[point],...info});
-  const rough=over>L.sandyOnly||over>L.sandy&&pose.rms>L.rough;
-  const part=dims.strict?0:dims.lens?clamp((over-L.slight)/.015,0,1):rough?1:clamp((over-L.slight)/.01,0,.5);
-  if(part){
-   const k=1+part*((dims.height+(D-dims.height)/tube.size)/D-1),P=pose.P.map(v=>v*k),n=facing(P,[(rim.x-w/2)/pose.f,(rim.y-h/2)/pose.f,1],dims.height);
-   // A faint ring can be the wrong one, so it neither corrects nor passes.
-   if(tube.score<L.clear||over>L.sandyOnly&&(tube.size>1.12||!n))return fail('outline',{points:[point],...info});
-   if(n){pose.P=P;pose.n=n;info.distance=D*k;info.sandy=+(1/k).toFixed(3)}
+  const over=tube.size-1,view=dims.height+D*over>0?dims.height*tube.size/(dims.height+D*over):9,clear=tube.score>=L.clear&&view>.5;
+  if(clear)info.lens=+(view*(dims.lens||1)).toFixed(3);
+  const rough=pose.rms>L.rough;
+  if(!(dims.trust>1)||clear&&!rough&&Math.abs(view-1)<L.usual){
+   // A rough outline or a faint tube settles nothing about the lens, so then
+   // the view has to be near the one expected.
+   if(rough||!clear){if(Math.abs(over)>(rough?L.near:L.faint))return fail(clear?'outline':'zoom',{points:[point],...info})}
+   else{
+    const [least,most]=dims.trust?L.stated:L.unstated;
+    // From high up the tube is a small ring, and a third of a pixel on it is
+    // already another lens. The patch hardly changes with that.
+    const blur=.35/(pose.f*dims.tube/2/(D-dims.height));
+    if(tube.size>tubeAt(least,D,dims.height)+blur||tube.size<tubeAt(most,D,dims.height)-blur)return fail(view<1?'outline':'zoom',{points:[point],...info});
+    const seen=clamp(view,least,most),f=pose.f*seen,P=[pose.P[0],pose.P[1],pose.P[2]*seen],n=facing(P,[(rim.x-w/2)/f,(rim.y-h/2)/f,1],dims.height);
+    if(n){pose.f=f;pose.P=P;pose.n=n;info.distance=norm(P);info.view=Math.acos(clamp(-dot(n,P)/norm(P),-1,1))*180/Math.PI}
+   }
+  }else{
+   if(tube.size<L.tubeLow)return fail('outline',{points:[point],...info});
+   const part=clamp((over-L.slight)/.015,0,1);
+   if(part){
+    const k=1+part*((dims.height+(D-dims.height)/tube.size)/D-1),P=pose.P.map(v=>v*k),n=facing(P,[(rim.x-w/2)/pose.f,(rim.y-h/2)/pose.f,1],dims.height);
+    // A faint ring can be the wrong one, so it neither corrects nor passes.
+    if(tube.score<L.clear||over>L.sandyOnly&&(tube.size>1.12||!n))return fail('outline',{points:[point],...info});
+    if(n){pose.P=P;pose.n=n;info.distance=D*k;info.sandy=+(1/k).toFixed(3)}
+   }
   }
  }
  // Flat axes on the sand, lined up with the photo.
@@ -570,7 +617,7 @@ function spreaderFrame(data,w,h,dims){
  const rTop=(dims.disc||dims.pad)/2+2.5,rPad=dims.pad/2+2.5,rTube=dims.tube/2+2.5,np=dot(n,P);
  const hidden=(x,y)=>{
   const d=[(x-ox)/f,(y-oy)/f,1],nd=dot(n,d);
-  const reach=(lift,r)=>{const t=(np+lift)/nd;return Math.hypot(t*d[0]-P[0]-lift*n[0],t*d[1]-P[1]-lift*n[1],t*d[2]-P[2]-lift*n[2])<r};
+  const reach=(lift,r)=>{const t=(np+lift)/nd;return hypot(t*d[0]-P[0]-lift*n[0],t*d[1]-P[1]-lift*n[1],t*d[2]-P[2]-lift*n[2])<r};
   if(reach(0,rTop)||reach(-dims.base,rPad))return true;
   for(let i=0;i<=8;i++)if(reach(dims.height*i/8,rTube))return true;
   return false
@@ -600,4 +647,149 @@ function spreaderAim(data,w,h,dims){
  const text={far:'Move closer',offCentre:'Bring the spreader to the middle',noTube:'Look straight down the tube',tubeAngle:'Look straight down the tube',
   angle:'Move over the tube'+way(),outline:'Base not clear. Wipe sand off it'}[f.issue]||'Point at the spreader on the sand';
  return {ready:false,at,text}
+}
+// Second go for a photo the search above refused, mostly because the phone
+// leaned: the edge of the base, the rim of the tube's top and its hole are laid
+// over the photo together, as one spreader in one position. Slower, and worse
+// than the outline alone when sand lies on the rim, so it never replaces a
+// reading. On photos with a known size, right fits scored 1.42 to 1.83 and
+// wrong ones up to 1.38.
+const wholeLimits={lens:[.88,1.2],wide:.965,score:1.45,view:15,tiny:200,small:360,middle:720,hole:.8626};
+const circleOf=n=>Array.from({length:n},(_,i)=>[Math.cos(2*i*Math.PI/n),Math.sin(2*i*Math.PI/n)]),circle120=circleOf(120),circle40=circleOf(40);
+// A copy with the short side at `size`, each pixel the mean of what it covers.
+function shrunk(g,w,h,size){
+ const s=Math.min(1,size/Math.min(w,h)),W=Math.round(w*s),H=Math.round(h*s);
+ const along=(from,n,N,lines,read)=>{
+  const out=new Float32Array(N*lines);
+  for(let i=0;i<N;i++){
+   const a=i*n/N,b=Math.min(n,(i+1)*n/N);
+   for(let k=Math.floor(a);k<b;k++){const part=(Math.min(b,k+1)-Math.max(a,k))/(b-a);for(let l=0;l<lines;l++)out[l*N+i]+=part*from[read(k,l)]}
+  }
+  return out
+ };
+ const rows=along(g,w,W,h,(k,l)=>l*w+k),turned=along(rows,h,H,W,(k,l)=>k*W+l),out=new Float32Array(W*H);
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++)out[y*W+x]=Math.sqrt(255*turned[x*H+y]);
+ return {g:out,w:W,h:H,s}
+}
+// Simplex search for the lowest value of `f` near `start`.
+function lowest(f,start,steps,most,near,flat){
+ const n=start.length;let S=[start,...steps.map((d,i)=>start.map((v,j)=>i===j?v+d:v))].map(x=>({x,y:f(x)}));
+ const by=(a,b)=>a.y-b.y,mix=(c,x,t)=>c.map((v,i)=>v+t*(x[i]-v)),point=x=>({x,y:f(x)});
+ S.sort(by);
+ for(let k=0;k<most;k++){
+  if(S[n].y-S[0].y<=flat&&S.every(p=>p.x.every((v,i)=>Math.abs(v-S[0].x[i])<=near)))break;
+  const c=start.map((_,i)=>{let sum=0;for(let j=0;j<n;j++)sum+=S[j].x[i];return sum/n}),last=S[n],r=point(mix(c,last.x,-1));
+  if(r.y<S[0].y){const e=point(mix(c,last.x,-2));S[n]=e.y<r.y?e:r}
+  else if(r.y<S[n-1].y)S[n]=r;
+  else{
+   const outside=r.y<last.y,q=point(mix(c,last.x,outside?-.5:.5));
+   if(q.y<=(outside?r.y:last.y)&&(outside||q.y<last.y))S[n]=q;
+   else S=[S[0],...S.slice(1).map(p=>point(mix(S[0].x,p.x,.5)))]
+  }
+  S.sort(by)
+ }
+ return S[0]
+}
+function wholeFit(lin,w,h,dims){
+ const L=wholeLimits,R=(dims.disc||dims.pad)/2,tubeR=dims.tube/2,holeR=tubeR*L.hole,f0=spreaderLimits.lens*(dims.lens||1)*hypot(w,h),X=new Float64Array(120),Y=new Float64Array(120);
+ // The rough looks use a third of the directions.
+ const directions=k=>{n=k;circle=k===40?circle40:circle120};let n=120,circle=circle120;
+ // Mean step in brightness across the closed line X, Y, `d` pixels either side.
+ const across=(im,d,low,high,plain)=>{
+  const {g,w,h}=im;let cx=0,cy=0,sum=0;for(let i=0;i<n;i++){cx+=X[i];cy+=Y[i]}cx/=n;cy/=n;
+  const at=(x,y)=>{const i=Math.floor(x),j=Math.floor(y);if(i<0||j<0||i>=w-1||j>=h-1)return 0;const u=x-i,v=y-j,k=j*w+i;return (g[k]*(1-u)+g[k+1]*u)*(1-v)+(g[k+w]*(1-u)+g[k+w+1]*u)*v};
+  for(let i=0;i<n;i++){
+   const a=(i+1)%n,b=(i+n-1)%n;let nx=Y[a]-Y[b],ny=X[b]-X[a];const l=hypot(nx,ny)+1e-9;nx/=l;ny/=l;
+   const x=X[i],y=Y[i];if(nx*(x-cx)+ny*(y-cy)<0){nx=-nx;ny=-ny}
+   nx*=d;ny*=d;
+   const inside=at(x-nx,y-ny)+at(x-2*nx,y-2*ny),outside=at(x+nx,y+ny)+at(x+2*nx,y+2*ny);let v=(outside-inside)/(outside+inside+3);
+   if(!plain)v=Math.abs(v);sum+=v<low?low:v>high?high:v
+  }
+  return sum/n
+ };
+ const axes=(a,b)=>{
+  const x=Math.sin(a),y=Math.sin(b),z=-Math.sqrt(Math.max(1-x*x-y*y,1e-6)),l=hypot(z,x),u=[-z/l,0,x/l];
+  return {n:[x,y,z],u,v:[y*u[2]-z*u[1],z*u[0]-x*u[2],x*u[1]-y*u[0]]}
+ };
+ const ring=(p,A,im,r,z,put)=>{
+  const f=f0*im.s*(p[5]||1),cx=im.w/2,cy=im.h/2,c0=p[0]+A.n[0]*z,c1=p[1]+A.n[1]*z,c2=p[2]+A.n[2]*z;
+  for(let i=0;i<n;i++){const [c,s]=circle[i],q=c2+r*(A.u[2]*c+A.v[2]*s);put(i,f*(c0+r*(A.u[0]*c+A.v[0]*s))/q+cx,f*(c1+r*(A.u[1]*c+A.v[1]*s))/q+cy)}
+ };
+ const toLine=(i,x,y)=>{X[i]=x;Y[i]=y};
+ // The outer outline: the edge of the disc's top and of the base's underside.
+ const outline=(p,A,im)=>{
+  const pts=[];ring(p,A,im,R,0,(i,x,y)=>pts.push([x,y]));ring(p,A,im,dims.pad/2,-dims.base,(i,x,y)=>pts.push([x,y]));
+  pts.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  const half=list=>{const o=[];for(const q of list){while(o.length>1&&(o[o.length-1][0]-o[o.length-2][0])*(q[1]-o[o.length-2][1])-(o[o.length-1][1]-o[o.length-2][1])*(q[0]-o[o.length-2][0])<=0)o.pop();o.push(q)}o.pop();return o};
+  const hull=half(pts).concat(half(pts.reverse()));hull.push(hull[0]);
+  const run=[0];for(let i=1;i<hull.length;i++)run.push(run[i-1]+hypot(hull[i][0]-hull[i-1][0],hull[i][1]-hull[i-1][1]));
+  for(let i=0,k=0;i<n;i++){const t=run[run.length-1]*i/n;while(run[k+1]<t)k++;const u=(t-run[k])/(run[k+1]-run[k]);X[i]=hull[k][0]+u*(hull[k+1][0]-hull[k][0]);Y[i]=hull[k][1]+u*(hull[k+1][1]-hull[k][1])}
+ };
+ const parts=(p,im,d)=>{
+  const A=axes(p[3],p[4]);outline(p,A,im);const e=across(im,d,-.1,.5,true)/.5;
+  ring(p,A,im,tubeR,dims.height,toLine);const o=across(im,d,0,.35)/.35;
+  ring(p,A,im,holeR,dims.height,toLine);return [e,o,across(im,d,0,.35)/.35]
+ };
+ const cost=(im,d)=>p=>{
+  if(!(p[2]>120&&p[2]<1200&&Math.abs(p[3])<=.6&&Math.abs(p[4])<=.6&&!(p[5]<.7||p[5]>1.4)))return 9;
+  const [e,o,i]=parts(p,im,d);return -(e+.5*o+.5*i)
+ };
+ const small=shrunk(lin,w,h,L.small),fs=f0*small.s,W=small.w,H=small.h,tiny=shrunk(lin,w,h,L.tiny),ft=f0*tiny.s,w1=tiny.w,h1=tiny.h,up=small.s/tiny.s;
+ // Every place and distance, looking straight down: the best few of each kind.
+ const rings=[],either=[];
+ const disc=(x,y,r)=>{for(let i=0;i<n;i++){X[i]=x+r*circle[i][0];Y[i]=y+r*circle[i][1]}};
+ for(let k=0;k<11;k++){
+  const Z=(dims.lens||1)*190*1.09**k,r=ft*R/Z;
+  for(let y=h1*.2;y<h1*.8;y+=r*.16)for(let x=w1*.2;x<w1*.8;x+=r*.16){
+   // Thirty directions are enough here.
+   let sum=0,size=0;const g=tiny.g,at=(x,y)=>{const i=x|0,j=y|0;if(x<0||y<0||i>=w1-1||j>=h1-1)return 0;const u=x-i,v=y-j,k=j*w1+i;return (g[k]*(1-u)+g[k+1]*u)*(1-v)+(g[k+w1]*(1-u)+g[k+w1+1]*u)*v};
+   for(let i=0;i<120;i+=4){const [c,s]=circle120[i],a=at(x+c*(r-1),y+s*(r-1))+at(x+c*(r-2),y+s*(r-2)),b=at(x+c*(r+1),y+s*(r+1))+at(x+c*(r+2),y+s*(r+2)),v=(b-a)/(a+b+3);sum+=clamp(v,-.1,.5);size+=Math.min(Math.abs(v),.3)}
+   rings.push([sum/30,x*up,y*up,r*up]);either.push([size/30*Math.sqrt(r/60),x*up,y*up,r*up])
+  }
+ }
+ const close=(a,b)=>hypot(a[1]-b[1],a[2]-b[2])*R/b[3]<=7&&Math.abs(b[3]/a[3]-1)<=.09;
+ const pick=(list,count,others=[])=>{list.sort((a,b)=>b[0]-a[0]);const out=[];for(const t of list){if(![...others,...out].some(o=>close(t,o)))out.push(t);if(out.length===count)break}return out};
+ const first=pick(rings,60),second=pick(either,16,first),fine=[];
+ directions(40);
+ for(const [,x,y,r] of first){
+  let P=[x,y,r];
+  for(const d of [2.5,1])P=lowest(q=>{if(q[2]<=8)return 1;disc(...q);return -across(small,d,-.1,.5,true)},P,[2.5,2.5,2.5],80,.05,1e-4).x;
+  if(!fine.some(o=>hypot(P[0]-o[1],P[1]-o[2])<=2&&Math.abs(P[2]-o[3])<=1.5)){disc(...P);fine.push([-across(small,1,-.1,.5,true),...P])}
+ }
+ fine.sort((a,b)=>a[0]-b[0]);
+ // Each of those at every lean.
+ const look=cost(small,1);let best=[];
+ for(const [,x,y,r] of [...fine.slice(0,16),...first.slice(0,12),...second]){
+  const Z=fs*R/r,at=[],done=new Set(),lean=(a,b)=>{if(Math.abs(a)>10||Math.abs(b)>10||done.has(a*50+b))return;done.add(a*50+b);const p=[(x-W/2)*Z/fs,(y-H/2)*Z/fs,Z,a*.04,b*.04];at.push({x:p,y:look(p),a,b})};
+  // Every second step, then every step around the best few.
+  for(let a=-10;a<=10;a+=2)for(let b=-10;b<=10;b+=2)lean(a,b);
+  for(const t of at.slice().sort((a,b)=>a.y-b.y).slice(0,9))for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)lean(t.a+i,t.b+j);
+  at.sort((a,b)=>a.y-b.y);best.push(at[0]);
+  const other=at.slice(1,12).find(t=>hypot(t.x[3]-at[0].x[3],t.x[4]-at[0].x[4])>.12);if(other)best.push(other)
+ }
+ best.sort((a,b)=>a.y-b.y);
+ const kept=[];for(const {x:t} of best)if(kept.length<18&&kept.every(b=>hypot(t[0]-b[0],t[1]-b[1])>4||Math.abs(t[2]/b[2]-1)>.04||hypot(t[3]-b[3],t[4]-b[4])>.06))kept.push(t);
+ let now=kept,out=[];
+ for(const [im,d,count] of [[small,1.8,12],[small,1,6],[shrunk(lin,w,h,L.middle),1.6,4]]){
+  if(d<1.8)directions(120);
+  out=now.map(p=>lowest(cost(im,d),p,[2,2,6,.03,.03],130,.02,1e-4)).sort((a,b)=>a.y-b.y);now=[];
+  for(const {x:o} of out)if(now.length<count&&now.every(b=>hypot(o[0]-b[0],o[1]-b[1])>3||Math.abs(o[2]/b[2]-1)>.03||hypot(o[3]-b[3],o[4]-b[4])>.05))now.push(o)
+ }
+ // The best few on the full photo: the small copies do not always put the right
+ // one first.
+ const full={g:lin,w,h,s:1};let end=null;
+ for(const p of now){let t={x:p};for(const [d,step,most] of [[2.6,[1,1,3,.015,.015],160],[1.5,[.5,.5,1.5,.01,.01],160]])t=lowest(cost(full,d),t.x,step,most,.02,1e-4);if(!end||t.y<end.y)end=t}
+ for(const [step,most] of [[[3,3,-8,.06,.06],200],[[-3,3,8,-.06,.06],200],[[2,-2,-5,.03,-.03],200],[[.7,.7,2,.012,.012],400]])end=lowest(cost(full,1.5),end.x,step,most,.005,1e-6);
+ // The lens is found with it: the base sets the size, the tube above it the view.
+ if(!(dims.trust>1)){
+  // Between views that fit as well, the one nearer the usual is taken.
+  const c=end.x,fit=cost(full,1.5),free=p=>fit(p)+3*(p[5]-1)**2;let own=null;
+  // A wider lens from closer by leaves the base as it is.
+  for(const v of [.92,1,1.08]){const t=lowest(free,[c[0],c[1],c[2]*v,c[3],c[4],v],[1,1,-5,.02,.02,-.02],200,.01,1e-5);if(!own||t.y<own.y)own=t}
+  end=lowest(free,own.x,[1,1,5,.01,.01,.02],400,.0005,1e-6)
+ }
+ end.y=cost(full,1.5)(end.x);
+ const p=end.x,P=p.slice(0,3),axis=axes(p[3],p[4]).n,top=P.map((v,i)=>v+dims.height*axis[i]),view=Math.acos(clamp(-dot(axis,P)/norm(P),-1,1))*180/Math.PI;
+ const f=f0*(p[5]||1);
+ return {P,n:axis,f,lens:(dims.lens||1)*(p[5]||1),score:-end.y,parts:parts(p,full,1.5),view,distance:norm(P),point:[f*P[0]/P[2]+w/2,f*P[1]/P[2]+h/2],rim:{x:f*top[0]/top[2]+w/2,y:f*top[1]/top[2]+h/2}}
 }

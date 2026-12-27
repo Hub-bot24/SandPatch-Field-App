@@ -135,7 +135,7 @@ function listPages(rows){
  }
  return pages
 }
-function listPage(form,page,head,skips,flags=[]){
+function listPage(form,page,head,skips,flags=[],checks=new Map()){
  let xml=form.xml;const rows=page.rows.map(x=>x[1]),lanes=flags.filter(f=>rows.some(r=>f.ids.has(r.id))),one=a=>[...new Set(a.map(x=>String(x??'').trim()).filter(Boolean))];
  const put=(ref,v)=>{if(v!==''&&v!=null)xml=listSet(xml,ref,v)};
  const stones=one(rows.map(r=>listStone(r.fields.stone))),number=v=>v!==''&&Number.isFinite(+v)?+v:v;
@@ -143,7 +143,9 @@ function listPage(form,page,head,skips,flags=[]){
  put('H5',head.customer);put('H6',head.job);put('H7',[...one(rows.map(r=>r.fields.project)),...lot].join(' · '));
  put('H8',one(rows.map(r=>r.fields.surface)).join(' / '));
  put('H9',stones.length===1?number(stones[0]):stones.join(' / '));put('H10',number(head.proposed));
- put('H12',head.mould);put('V12',head.ruler);put('AB8',one(rows.map(r=>r.fields.tester)).join(', '));put('AB10',head.method);
+ put('H12',head.mould);put('V12',head.ruler);put('AB8',one(rows.map(r=>r.fields.tester)).join(', '));
+ // A diameter from a photo is not how Q705 or T250 measures it, so say so.
+ const photo=rows.filter(r=>!values(r.m).hand).length;put('AB10',photo?(photo<rows.length?head.method+' / ':'')+'Diameter from photo':head.method);
  if(/^\d{4}-\d\d-\d\d$/.test(page.day))put('AB7',Date.parse(page.day+'T00:00:00Z')/864e5+25569);
  const road=rows[0].fields.road;put('A16',road);if(page.rows.some(([n])=>n>=24))put('A24',road);
  const used=new Map(page.rows),notes=[],told=new Set;
@@ -172,10 +174,16 @@ function listPage(form,page,head,skips,flags=[]){
   // The form's own allowance table may not match the guide chosen for this road.
   if(!r&&form.filled('AM'+row))xml=listSet(xml,'AM'+row)
  }
- const unproven=rows.filter(r=>r.m.frame?.spreader&&!values(r.m).hand).length;
- if(unproven)notes.push((unproven===rows.length?'All':unproven+' of '+rows.length)+' readings on this page are from the spreader photo, not yet proven against a ruler.');
+ const unproven=rows.filter(r=>r.m.frame?.spreader&&!values(r.m).hand).length,taken=100*(1-photoTrim.spreader);
+ if(unproven)notes.push((unproven===rows.length?'All':unproven+' of '+rows.length)+' readings on this page are from the spreader photo, not yet proven against a ruler. The sand was spread as in '+head.method+', but its diameter was read from the photo'+(taken?', with '+taken.toFixed(1)+'% taken off as a correction':'')+'.');
+ // The same remark is written once, with every patch it is about.
+ const remarks=new Map();
+ for(const [,r] of page.rows)if(checks.has(r.id)){const s=listSpot(r),text=checks.get(r.id);remarks.set(text,[...(remarks.get(text)||[]),[typeof s.chain==='number'?'CH '+s.chain:s.chain,s.direction,s.offset].filter(x=>x!=='').join(' ')])}
+ for(const [text,spots] of remarks)notes.push('Please check '+spots.join(', ')+': '+text)
  if(form.first.AM)notes.push('Allowances in L/m2 from '+guideTable[head.guide]+(head.proposed?', '+head.proposed+' mm proposed':'')+'.',...told);
  if(form.first.AM&&lanes.length)notes.push('Consider a variable spray rate. The allowance differs by 0.3 L/m2 or more across the lane at: '+lanes.map(x=>(x.stop.chain===''?'Stop '+(x.stop.station+1):'CH '+x.stop.chain)+' '+x.place+(x.sure?'':' (borderline)')).join('; ')+'.');
+ for(const s of skips.filter(s=>s.open))notes.unshift(s.reason.replace(/^\w+ not finished/,t=>t.toUpperCase())+'. Next: '+[s.stop_no?'Stop '+s.stop_no:'CH '+s.chain,s.position].join(' ')+'.');
+ skips=skips.filter(s=>!s.open);
  if(skips.length)notes.push('Not tested: '+skips.map(s=>[s.stop_no?'Stop '+s.stop_no:'CH '+s.chain,s.position].join(' ')+' ('+s.reason+')').join('; '));
  const text=notes.join('\n');
  if(text){
@@ -184,7 +192,7 @@ function listPage(form,page,head,skips,flags=[]){
  }
  return xml
 }
-function fillForm(form,rows,head,skips=[]){
+function fillForm(form,rows,head,skips=[],checks=new Map()){
  const parts={...form.parts},text=k=>new TextDecoder().decode(parts[k]),pages=listPages(rows),flags=laneFlags(rows,()=>head);
  // A copy of the notes style that wraps long notes.
  const styles=text('xl/styles.xml'),set=styles.match(/<cellXfs count="(\d+)">([\s\S]*?)<\/cellXfs>/),id=+form.xml.match(listCell('A28'))[1].match(/ s="(\d+)"/)?.[1]||0;
@@ -204,7 +212,7 @@ function fillForm(form,rows,head,skips=[]){
  pages.forEach((page,i)=>{
   const last=i===pages.length-1;
   // A shared page break must not hide untested spots, so list them once at the end.
-  let xml=listPage(form,page,head,last?skips:[],flags).replace(/ topLeftCell="[^"]*"(?=[^>]*workbookViewId)/,'');
+  let xml=listPage(form,page,head,last?skips:[],flags,checks).replace(/ topLeftCell="[^"]*"(?=[^>]*workbookViewId)/,'');
   if(!i){tags.push(form.tag.replace(/ name="[^"]*"/,()=>' name="'+listXML(names[0])+'"'));parts[form.path]=xml}
   else{
    const path=folder+'patches'+(i+1)+'.xml',rid='rIdPatches'+(i+1);
@@ -266,7 +274,7 @@ async function patchList(){
  }
  if(!groups.length){modal('My patch list','<p>Save a test first.</p>');return}
  const all=listSettings();
- modal('My patch list','<div class="runBox"><label>Road<select id="listJob"></select></label><div class="runGrid">'+guideFields('list')+'<label>Test method<select id="listMethod"><option>Q705</option><option>AG:PT/T250</option></select></label><label>Customer<input id="listCustomer"></label><label>Contract / job no.<input id="listContract"></label><label>Mould ID<input id="listMould"></label><label>Ruler<input id="listRuler"></label></div><p id="listNote"></p><button class="btn primary full" id="listMake">Make Excel list</button><button class="textBtn" id="listChange">Use a different blank form</button>'+file+'</div>');
+ modal('My patch list','<div class="runBox"><label>Road<select id="listJob"></select></label><div class="runGrid">'+guideFields('list')+'<label>Test method, for ruler readings<select id="listMethod"><option>Q705</option><option>AG:PT/T250</option></select></label><label>Customer<input id="listCustomer"></label><label>Contract / job no.<input id="listContract"></label><label>Mould ID<input id="listMould"></label><label>Ruler<input id="listRuler"></label></div><p id="listNote"></p><button class="btn primary full" id="listMake">Make Excel list</button><button class="textBtn" id="listChange">Use a different blank form</button>'+file+'</div>');
  groups.forEach((g,i)=>$('listJob').add(new Option(jobLabel(g[0])+' ('+g.length+')',String(i))));
  const rows=()=>groups[+$('listJob').value];
  function show(){
@@ -286,7 +294,7 @@ async function patchList(){
   guideKeep(r[0].fields,guideRead('list'));
   persist(listPref,JSON.stringify({last:{customer:head.customer,method:head.method,mould:head.mould,ruler:head.ruler},jobs:{...all.jobs,[jobKey(r[0])]:head}}));
   try{
-   const form=await readForm(saved.file),out=fillForm(form,r,head,listSkips(r));
+   const form=await readForm(saved.file),out=fillForm(form,r,head,listSkips(r),checkColumn(r));
    const got=r.map(x=>rowAllowance(x,head)),count=(n,one,many)=>n?' '+n+' '+(n===1?one:many)+'.':'';
    offerFile(out,'-'+(jobSlug(r[0].fields.road)||'Road')+'.xlsx','List ready',r.length+' patch'+(r.length===1?'':'es')+' in your own form. Allowances from '+guideNames[head.guide]+'.'+count(got.filter(a=>a.note).length,'patch has a note instead of a number','patches have a note instead of a number')+count(got.filter(a=>a.borderline).length,'patch is borderline and shows two values','patches are borderline and show two values')+count(got.filter(a=>!a.text).length,'patch has no allowance','patches have no allowance'))
   }catch(e){button.disabled=false;button.textContent='Make Excel list';$('listError').textContent=e?.told?e.message:'Could not fill the list. Your tests are safe.'}

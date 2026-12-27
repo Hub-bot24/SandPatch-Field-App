@@ -17,6 +17,7 @@ const oddNearest=6;    // compare with the closest few only
 const oddReach=2000;   // metres along the road
 const oddStops=4;      // the same for numbered stops, which have no chainage
 const oddAcross=1.25;  // largest to smallest diameter, as for typed readings
+const oddSame=.01;      // two photos of one patch have outlines within 1% of each other
 const oddClean=s=>String(s??'').trim().replace(/\s+/g,' ').toLowerCase();
 // Like with like: same road, stone size, lane, and part of the lane. The two
 // wheel paths of one lane count together. Shoulders and the strip between the
@@ -54,7 +55,13 @@ function oddNeighbours(row,rows){
  }
  peers.sort((a,b)=>a.far-b.far||b.time-a.time);
  const near=peers.slice(0,oddNearest),d=near.map(p=>p.depth).sort((a,b)=>a-b),n=d.length;
- return n<oddPeers?null:{name:here.name,near,n,low:d[0],high:d[n-1],ratio:oddWidth(d),middle:n%2?d[(n-1)/2]:(d[n/2-1]+d[n/2])/2}
+ if(n<oddPeers)return null;
+ const middle=n%2?d[(n-1)/2]:(d[n/2-1]+d[n/2])/2;
+ // One neighbour that stands apart by itself, such as a bad early reading, must
+ // not make the next bad one look usual, nor widen the limit.
+ const away=v=>Math.abs(Math.log(v/middle)),at=away(d[0])>away(d[n-1])?0:n-1,rest=d.filter((_,i)=>i!==at);
+ const alone=oddLimit(d[at],middle,oddRatio)&&rest.every(v=>Math.max(v,d[at])>=1.25*Math.min(v,d[at])),like=alone?rest:d;
+ return {name:here.name,near,n,low:d[0],high:d[n-1],from:like[0],to:like[like.length-1],ratio:oddWidth(like),middle}
 }
 // Away from its neighbours: 1 deeper, -1 shallower, 0 not.
 function oddSide(row,rows){
@@ -62,7 +69,7 @@ function oddSide(row,rows){
  if(!g||!oddLimit(depth,g.middle,g.ratio))return 0;
  // Inside the neighbours' own range, or close to one at the last stop, the
  // surface has changed and the reading is no surprise.
- if(depth>=g.low&&depth<=g.high)return 0;
+ if(depth>=g.from&&depth<=g.to)return 0;
  if(g.near.some(p=>p.far===g.near[0].far&&Math.max(depth,p.depth)<1.25*Math.min(depth,p.depth)))return 0;
  return depth>g.middle?1:-1
 }
@@ -81,17 +88,52 @@ function oddReading(row,rows){
  if(!v.hand&&high>low*oddAcross)return 'The four diameters run from '+format(low,0)+' to '+format(high,0)+' mm. Check that the sand is spread in a circle and the photo found its edge.';
  return null
 }
-// Asked once for a test. A second save is his answer, whatever it says.
-const oddAsked=new Set();
+// The same patch saved twice, however long ago today. The camera only asks about
+// the last one. Tests known to be apart on the ground are never compared.
+const oddRings=r=>(r.m.burst?.rows||[]).filter(x=>x.ds&&x.ring?.length).map(x=>x.ring);
+function oddTwin(row,rows){
+ const mine=oddRings(row),mean=values(row.m).mean;if(!mine.length||!mean)return null;
+ return rows.find(r=>{
+  if(r.id===row.id||r.m.sample||r.time>=row.time||row.time-r.time>432e5)return false;
+  const was=values(r.m).mean,a=row.m.gps,b=r.m.gps;if(!was||Math.abs(was/mean-1)>.015)return false;
+  if(a?.acc&&b?.acc&&groundGap(a,b)>a.acc+b.acc+20)return false;
+  return oddRings(r).some(x=>mine.some(y=>x.length===y.length&&ringGap(x,y)<oddSame))
+ })||null
+}
+const oddTwinText=r=>'Looks like the same patch as '+testName(r)+'. If it is, delete one of them in Register.';
+// Where the method itself is weak. 50 mL is little sand for a rough road: Main
+// Roads WA 311.1 wants a patch of at least 170 mm, and more sand below that.
+function sandNotes(row){
+ const v=values(row.m);if(!v.depth)return [];
+ return [v.depth<.3?'Under 0.3 mm, smoother than this test is meant for. Judge the texture by eye.':v.depth<.5?'Very smooth, so judge the texture by eye as well.':'',
+  v.mean<170&&row.m.vol<=50?'Under 170 mm across, so '+row.m.vol+' mL is little sand here and the depth is less certain.':''].filter(Boolean)
+}
+// What to check in each test, for the Excel files. The question asked on site is
+// worked out again from the tests before it, then from all of them, which also
+// finds a bad first reading that nothing could be compared with at the time.
+function checkColumn(rows,all=records){
+ const real=all.filter(r=>!r.m.sample),out=new Map();
+ for(const r of rows){
+  if(r.m.sample||!values(r.m).depth)continue;
+  const near=real.filter(x=>oddClean(x.fields.road)===oddClean(r.fields.road)),twin=oddTwin(r,near);
+  const text=[oddReading(r,near.filter(x=>x.time<r.time))||oddReading(r,near),twin&&'Looks like the same patch as '+testName(twin)+'.',routeFar(r.m,near),...sandNotes(r)].filter(Boolean).join(' ');
+  if(text)out.set(r.id,text)
+ }
+ return out
+}
+// Asked once for a test. A second save is the answer, whatever it says.
+const oddAsked=new Set(),oddTwins=new Map();
 function oddCheck(row,old){
  if(oddAsked.has(row.id)||old&&values(old.m).depth===values(row.m).depth)return '';
  let text='';try{text=oddReading(row,records)||''}catch(e){console.error(e)}
+ if(!text)try{const last=records.filter(r=>r.id!==row.id&&!r.m.sample).reduce((a,r)=>!a||r.time>a.time?r:a,null),twin=oddTwin(row,records.filter(r=>r!==last||row.time-r.time>6e5));if(twin)oddTwins.set(row.id,text=oddTwinText(twin))}catch(e){console.error(e)}
  if(text)oddAsked.add(row.id);
  return text
 }
 function oddShow(row,text){
  $('outOdd').hidden=!text;if(!text)return;
  outcome.className='passed odd';$('outTitle').textContent='Saved. Please check it';$('outOdd').textContent=text;
+ if(oddTwins.get(row.id)===text){$('outRuler').hidden=true;return}
  $('outRuler').hidden=false;$('outRuler').textContent=values(row.m).hand?'Check my 4 readings':'Check it with a ruler';
  $('outRuler').onclick=()=>{outcome.close();typeDiameters(true,true)}
 }
