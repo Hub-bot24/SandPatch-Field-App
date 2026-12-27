@@ -9,10 +9,10 @@ function burstSample(scan) {
   scan.axes.map(([a,b]) => dist(T(a),T(b))) : null;
  const ok = ds?.length === 4 && ds.every(d => Number.isFinite(d) && d>0);
  return { ds:ok?ds:null, compact:!!scan.frame.compact, mixed:scan.mixed,
-  reason:!scan.frame.valid?scan.frame.issue:!scan.good?(scan.cut?'cut':scan.glare?'bright':'shape'):!ok?'edge':'ok',
+  reason:!scan.frame.valid?scan.frame.issue:!scan.good?(scan.cut?'cut':scan.small?'small':scan.damp&&!scan.weak.length?'damp':scan.glare?'bright':'shape'):!ok?'edge':'ok',
   weak:scan.weak, ...(scan.over?.length?{over:scan.over}:{}), residual:scan.frame.residual, ...(scan.burnt?{burnt:scan.burnt}:{}),
   // What the camera saw, kept with the test to explain a reading later.
-  ...(scan.road!==undefined?{road:scan.road}:{}), ...(scan.frame.tube?{tube:scan.frame.tube,view:+scan.frame.view.toFixed(1),height:Math.round(scan.frame.distance),fit:+scan.frame.rms.toFixed(3)}:{}), ...(scan.frame.sandy?{sandy:scan.frame.sandy}:{}), ...(scan.frame.lens?{lens:scan.frame.lens}:{}),
+  ...(scan.road!==undefined?{road:scan.road}:{}), ...(scan.frame.tube?{tube:scan.frame.tube,view:+scan.frame.view.toFixed(1),height:Math.round(scan.frame.distance),fit:+scan.frame.rms.toFixed(3)}:{}), ...(scan.frame.whole?{whole:scan.frame.whole,view:+scan.frame.view.toFixed(1),height:Math.round(scan.frame.distance)}:{}), ...(scan.frame.sandy?{sandy:scan.frame.sandy}:{}), ...(scan.frame.lens?{lens:scan.frame.lens}:{}),
   ...(ok&&scan.ring?{ring:scan.ring}:{}) };
 }
 // How far two outlines are apart in size and shape, as a share of the size,
@@ -46,7 +46,16 @@ function learntLens(tests,still){
 // The view a photo states for itself: its focal length as on 35 mm film, over
 // 26. Null when it is not there. Works for JPEG and for HEIC, where the same
 // block of data sits somewhere inside the file.
-const usualLens=lens=>lens>=.88&&lens<=1.2;
+const usualLens=lens=>lens>=.8&&lens<=1.45;
+// What the measuring starts from for a photo of `W` by `H`: this phone's learnt
+// view, else the one the photo states, else a usual lens. Up close every lens
+// sees a little less than it states. A photo cut to another shape than 4:3 sees
+// less of the same lens, by `cut`.
+function photoView(W,H,stated,learnt=null){
+ const cut=Math.max(1,1.25*Math.max(W,H,Math.min(W,H)/.75)/hypot(W,H));
+ if(learnt&&stated&&Math.abs(learnt/(1.04*stated)-1)>.12)learnt=null;
+ return {cut,lens:cut*(learnt||(stated?1.04*stated:1)),trust:learnt?2:stated?1:0}
+}
 function photoLens(buf){
  const v=new DataView(buf),bytes=new Uint8Array(buf);
  for(let p=bytes.indexOf(0x45);p>=0&&p+14<bytes.length;p=bytes.indexOf(0x45,p+1)){
@@ -77,7 +86,8 @@ function compareBurst(rows,volume) {
  const spread=columns.map(range);
  const depths=rows.map(r=>4000*volume/(Math.PI*(r.ds.reduce((a,b)=>a+b)/4)**2)),depthRange=range(depths);
  const diameters=columns.map(med);
- const ok=Math.max(...spread)<=MAX_AXIS_RANGE_MM && depthRange<=Math.max(MAX_DEPTH_RANGE_MM,MAX_DEPTH_RANGE*med(depths));
+ // On a very wide patch the same share is more millimetres.
+ const ok=spread.every((v,i)=>v<=Math.max(MAX_AXIS_RANGE_MM,.01*diameters[i])) && depthRange<=Math.max(MAX_DEPTH_RANGE_MM,MAX_DEPTH_RANGE*med(depths));
  return {ok,reason:ok?'ok':'disagree',spread,depthRange,diameters:ok?diameters:null};
 }
 // Recover contrast locally without turning clipped areas into invented edges.
@@ -99,7 +109,36 @@ function shadowCorrection(data,w,h){
  }
  return out;
 }
+// True when the photo shows a patch of sand with nothing standing in the middle
+// of it. Only used to tell the person where the spreader belongs.
+function sandAlone(data,w,h){
+ const q=Math.max(1,Math.round(Math.min(w,h)/120)),W=Math.floor(w/q),H=Math.floor(h/q),g=new Float32Array(W*H);
+ for(let y=0;y<H*q;y++)for(let x=0;x<W*q;x++)g[(y/q|0)*W+(x/q|0)]+=data[4*(y*w+x)+1]/(q*q);
+ const smooth=blur(g,W,H,3),order=smooth.slice().sort(),low=order[Math.floor(.15*order.length)],high=order[Math.floor(.97*order.length)],mid=(low+high)/2;
+ if(high<1.35*low)return false;
+ // The largest bright area.
+ const seen=new Uint8Array(W*H);let sand=[];
+ for(let i=0;i<smooth.length;i++){
+  if(seen[i]||smooth[i]<mid)continue;
+  const area=[i];seen[i]=1;
+  for(let j=0;j<area.length;j++){const k=area[j],x=k%W;for(const n of [x&&k-1,x<W-1&&k+1,k-W,k+W])if(n!==false&&n>=0&&n<smooth.length&&!seen[n]&&smooth[n]>=mid){seen[n]=1;area.push(n)}}
+  if(area.length>sand.length)sand=area
+ }
+ if(sand.length<.06*W*H)return false;
+ let left=W,right=0,top=H,bottom=0;for(const k of sand){const x=k%W,y=k/W|0;left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y)}
+ const cx=(left+right)/2,cy=(top+bottom)/2,r=(right-left+bottom-top)/4;let dark=0,all=0;
+ if(Math.abs((right-left)/(bottom-top)-1)>.35)return false;
+ for(let y=Math.ceil(cy-.6*r);y<=cy+.6*r;y++)for(let x=Math.ceil(cx-.6*r);x<=cx+.6*r;x++)if(hypot(x-cx,y-cy)<=.6*r){all++;if(smooth[y*W+x]<mid)dark++}
+ return dark<.08*all
+}
+// `tool.whole`: this photo was refused because of the spreader. Look for it once
+// more as one whole, and read the sand from where it stands if that is certain.
 function analyseBurstFrame(data,w,h,tool=null){
+ if(tool?.whole){
+  const given=wholeFit(linearGray(data,w,h),w,h,{...spreaderDefaults,...Object.fromEntries(Object.entries(tool).filter(([k,v])=>v>0))}),sure=given.score>=wholeLimits.score&&given.view<=wholeLimits.view;
+  if(!sure)return {scan:null,sample:{ds:null,reason:given.score>=wholeLimits.score?'angle':'skipped',whole:+given.score.toFixed(2),...(sandAlone(data,w,h)?{alone:true}:{})}};
+  tool={...tool,whole:0,given}
+ }
  let scan=measurePhoto(data,w,h,'auto',true,tool);
  let sample=burstSample(scan);
  // Never override a geometry or edge rejection using enhancement. The

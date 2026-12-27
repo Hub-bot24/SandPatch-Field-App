@@ -38,14 +38,14 @@ function jobPhoto(r,i,retake){
 }
 async function jobZip(rows,report=()=>{}){
  if(!rows.length||rows.length>jobCount||rows.some(r=>r.m.sample||jobKey(r)!==jobKey(rows[0]))||new Set(rows.map(r=>r.id)).size!==rows.length)throw Error('Check the selected records.');
- const entries=[],results=[],meta=[];
+ const entries=[],results=[],meta=[],checks=checkColumn(rows);
  for(const [i,r] of rows.entries()){
   const data=dataRow(r),path=jobPhoto(r,i,data.status==='Retake'),{blob,...record}=r;
-  entries.push([path,blob]);results.push({...data,photo:path,photoFile:path});
+  entries.push([path,blob]);results.push({...data,check:checks.get(r.id)||'',photo:path,photoFile:path});
   meta.push({path,record,type:blob.type,size:blob.size})
  }
  // The small first entry identifies the exact subset even after a later capture.
- entries.unshift(['Index.json',new Blob([JSON.stringify({version:1,ids:rows.map(r=>r.id)})])],['SandPatch.xlsx',bookFor(results)]);
+ entries.unshift(['Index.json',new Blob([JSON.stringify({version:1,ids:rows.map(r=>r.id)})])],['SandPatch.xlsx',bookFor(results,listSkips(rows))]);
  entries.push(['Records.json',new Blob([JSON.stringify(meta)])]);
  return storeZip(entries,report)
 }

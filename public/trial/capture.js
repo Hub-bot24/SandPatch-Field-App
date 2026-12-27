@@ -29,7 +29,69 @@ function openScanner(){
 // that camera opens first. Live video, which shows how to line up, is left for
 // when two photos in a row could not be read.
 let phoneOpen=false;
-function openPhone(){phoneOpen=true;$('camera').click()}
+function openPhone(){phoneOpen=true;cameraNote(true);$('camera').click()}
+// The phone may close the page while its camera is open, or before the photo has
+// been measured. So the place is noted when the camera opens, and the photo is
+// stored the moment it arrives. Both are cleared once its test is saved.
+const cameraKey='sandpatch.camera.v1',arrivedKey=stamp=>'arrived-'+stamp;
+function cameraNote(open){
+ persist(cameraKey,open?JSON.stringify({at:Date.now(),position:pendingPosition||m?.position||'',spot:routeProgress?.slot?.key||''}):'')
+}
+const placeNow=()=>Object.fromEntries(placeFields.map(k=>[k,$(k).value]));
+let arrivedChain=Promise.resolve();
+// Changes the kept photo with this stamp. A refused one gives way to the next
+// photo; one that was never measured stays until it is measured or discarded.
+function arrivedStore(stamp,change){
+ return arrivedChain=arrivedChain.catch(()=>{}).then(async()=>{
+  const tx=await storeTx('drafts','readwrite');
+  await new Promise((ok,bad)=>{
+   const tab=tx.objectStore('drafts'),key=arrivedKey(stamp),old=tab.get(key);
+   old.onsuccess=()=>{const next=change(old.result);if(next)tab.put(next,key);else if(next===null)tab.delete(key)};
+   tx.oncomplete=ok;tx.onabort=tx.onerror=()=>bad(tx.error)
+  })
+ })
+}
+async function arrivedAll(){
+ const tx=await storeTx('drafts','readonly');
+ return new Promise((ok,bad)=>{const q=tx.objectStore('drafts').getAll(IDBKeyRange.bound('arrived-','arrived-~'));q.onsuccess=()=>ok(q.result);q.onerror=()=>bad(q.error)})
+}
+// Photos kept from before, oldest first. Those that were refused come last.
+let arrivedPhotos=[];
+function arrivedClear(stamp){
+ arrivedPhotos=arrivedPhotos.filter(a=>a.stamp!==stamp);fieldStatus();
+ return arrivedStore(stamp,()=>null).catch(()=>{})
+}
+async function arrivedRecover(){
+ let note=null;try{note=JSON.parse(pref(cameraKey)||'null')}catch{}
+ persist(cameraKey,'');
+ try{
+  arrivedPhotos=(await arrivedAll()).sort((a,b)=>!!a.refused-!!b.refused||a.stamp-b.stamp);
+  for(const a of [...arrivedPhotos])if([...records,keptDraft].some(r=>r?.m?.burst?.arrived===a.stamp))arrivedClear(a.stamp)
+ }catch(e){console.error('Kept photos',e)}
+ // One that could not be read is only listed: it would not read now either.
+ if(arrivedPhotos.length)return arrivedPhotos[0].refused?fieldStatus():arrivedOffer();
+ if(!note||Date.now()-note.at>3600000||!m?.welcome||busy||captureSession||$('modal').open||outcome.open)return;
+ const here=()=>{if(!routeActive()&&note.position){m.position=note.position;roadView()}};here();
+ displayOutcome('retry','Take the photo again','The phone closed SandPatch while its camera was open, so the photo did not arrive.'+(note.position?' Position: '+note.position+'.':''),'Open the camera',startShot);$('outSecondary').textContent='Not now'
+}
+function arrivedOffer(){
+ const a=arrivedPhotos[0];fieldStatus();if(!a||!m?.welcome||busy||captureSession||$('modal').open)return;
+ modal('Photo not measured yet','<p>SandPatch closed before this photo was saved as a test ('+esc(a.capturedAt.replace('T',' '))+').</p><p><b>'+esc([a.place.road,a.place.chain&&'CH '+a.place.chain,a.position].filter(Boolean).join(' · ')||'No position recorded')+'</b></p><div class="actions"><button class="btn primary" id="arrivedOpen">Measure it now</button><button class="btn" id="arrivedDrop">Discard</button></div>');
+ on('arrivedOpen',()=>{
+  if(a.spot&&routeActive()?.id===a.run&&routeProgress?.done.has(a.spot))return toast('This spot already has a saved test, so this photo is not needed. Tap Discard.');
+  closeM();
+  // Back to the spot it was taken at, whatever comes next in the run by now.
+  if(a.spot){
+   if(routeActive()?.id!==a.run)return toast('Open the run on '+a.place.road+' first. The photo is still kept.');
+   try{if(routeProgress?.slot?.key!==a.spot&&routePickSpot(a.spot)===false)return}catch(e){return toast(e.message)}
+  }else{
+   if(routeActive())return toast('This photo was taken outside the run. Finish the run first. The photo is still kept.');
+   for(const k of placeFields)$(k).value=a.place[k]||'';pendingPosition=a.position
+  }
+  arrivedPhotos=arrivedPhotos.filter(x=>x!==a);fieldStatus();phoneShot(photoMade(a.bytes,a.type),a)
+ });
+ on('arrivedDrop',()=>confirmM('Discard this photo?','It cannot be brought back.','Discard',()=>arrivedClear(a.stamp)))
+}
 function startShot(){
  if(failedShots>=2&&navigator.mediaDevices?.getUserMedia)return launchScanner(false);
  if(captureSession||!routeCanStart())return;
@@ -133,7 +195,7 @@ function aimGuide(s){
 }
 // What to do about a full-size frame that could not be measured, in the few
 // words the live view has room for.
-const liveHints={bright:'Very bright sand. Hold the phone a little lower',shape:'Checking the edge. Keep holding',edge:'Checking the edge. Keep holding',shadow:'Reading the edge across the shadow. Keep holding',
+const liveHints={damp:'The rim of the sand looks damp. Checking again',bright:'Very bright sand. Hold the phone a little lower',shape:'Checking the edge. Keep holding',edge:'Checking the edge. Keep holding',shadow:'Reading the edge across the shadow. Keep holding',
  cut:'Lift the phone higher',angle:'Move over the tube',tubeAngle:'Look straight down the tube',noTube:'Look straight down the tube',outline:'Base not clear. Wipe sand off it',
  far:'Move closer',offCentre:'Bring the spreader to the middle',noSpreader:'Point at the spreader on the sand'};
 // Measures full-size frames in the background while the phone is lined up.
@@ -152,7 +214,7 @@ function liveLook(s,ready){
  if(s.pool.length>most){const spare=s.pool.find(p=>!p.busy);if(spare){spare.worker.terminate();s.pool=s.pool.filter(p=>p!==spare)}}
  let slot=s.pool.find(p=>!p.busy);
  if(!slot&&s.pool.length<most){
-  try{slot={worker:new Worker('scan-worker.js'),busy:false};s.pool.push(slot)}catch{return s.pool.length>0}
+  try{slot={worker:scanWorker(),busy:false};s.pool.push(slot)}catch{return s.pool.length>0}
  }
  if(!slot)return true;
  // The phone was turned: start again with frames of the new shape.
@@ -202,7 +264,7 @@ function liveLook(s,ready){
   if(pair&&!s.live.push&&samePatch(sample)){s.live.hint='Same patch as the last one. Go to the next, or tap to measure it again';return}
   if(pair)liveFinish(s,pair,mine)
  };
- slot.worker.postMessage({w:shot.w,h:shot.h,data:shot.data,tool:{...s.tool,lens:s.lens.live}},[shot.data.buffer]);
+ slot.worker.postMessage({w:shot.w,h:shot.h,data:shot.data,tool:{...s.tool,lens:s.lens.live,trust:s.lens.live?2:0}},[shot.data.buffer]);
  return true
 }
 // The four diameters of the test saved last, within the last ten minutes. The
@@ -235,44 +297,92 @@ function offerPicture(last,refused){
   offerFile(picture,'-not-read.jpg','No reading yet','The camera looked '+refused+' times and could not read this patch ('+(reasons[last.why]?.[0]||'not read').toLowerCase()+'). Nothing was saved. Send this picture in so it can be fixed. Version '+APP_VERSION+'.')
  },'image/jpeg',.95)
 }
-// The photo's own word for its view, unless this phone's saved tests say otherwise.
-const stillLens=(s,shot)=>!shot.stated||s.lens.still&&Math.abs(s.lens.still-shot.stated)>.08?s.lens.still:shot.stated;
-// Measures one photo in a worker of its own. No answer counts as not read.
+// Two workers started at once must not ask for the same address: with no signal
+// Safari then sends the second request past the offline files, and it fails.
+let scanWorkers=0;
+function scanWorker(){return new Worker('scan-worker.js'+(scanWorkers++%2?'?2':''))}
+// Workers for one photo, two at most: started while the photo is still being
+// opened and used again for its next look, which is then quicker.
+const stillWorkers=[];
+function warmStill(tries=2){
+ try{
+  while(stillWorkers.length<2){
+   const worker=scanWorker();stillWorkers.push(worker);
+   // One that could not start is replaced before it is needed.
+   worker.onerror=e=>{e.preventDefault();worker.terminate();const at=stillWorkers.indexOf(worker);if(at>=0)stillWorkers.splice(at,1);if(tries)setTimeout(warmStill,30,tries-1)}
+  }
+ }catch{}
+}
+// Measures one photo in a worker. No answer counts as not read.
 function measureStill(s,shot){
  return new Promise(resolve=>{
-  let worker,timer;const end=answer=>{clearTimeout(timer);worker?.terminate();resolve(answer?.sample?{...shot,data:null,...answer}:{...shot,data:null,sample:{ds:null,reason:'skipped'}})};
-  try{worker=new Worker('scan-worker.js')}catch{return end()}
-  timer=setTimeout(end,12000);worker.onerror=e=>{e.preventDefault();end()};worker.onmessage=e=>end(e.data);
-  worker.postMessage({w:shot.w,h:shot.h,data:shot.data,tool:{...s.tool,lens:shot.lens,strict:shot.stated?0:1}},[shot.data.buffer])
+  let worker,timer,tries=2;const end=answer=>{
+   clearTimeout(timer);
+   if(worker&&answer?.sample&&stillWorkers.length<2){worker.onmessage=worker.onerror=null;stillWorkers.push(worker)}else worker?.terminate();
+   resolve(answer?.sample?{...shot,data:null,...answer}:{...shot,data:null,sample:{ds:null,reason:'skipped'}})
+  };
+  const tool={...s.tool,lens:shot.view.lens,trust:shot.view.trust,still:1,whole:shot.whole?1:0};
+  const pixels=()=>shot.canvas.getContext('2d').getImageData(0,0,shot.w,shot.h).data;
+  // No worker will start at all: measure on the page itself.
+  const here=()=>{worker?.terminate();worker=null;try{end(analyseBurstFrame(pixels(),shot.w,shot.h,tool))}catch{end()}};
+  const begin=data=>{
+   try{worker=stillWorkers.pop()||scanWorker()}catch{return here()}
+   // A worker that did not start is tried again with the same picture.
+   worker.onerror=e=>{
+    e.preventDefault();if(!tries--)return here();
+    worker.terminate();setTimeout(()=>{try{begin(pixels())}catch{end()}},30)
+   };
+   worker.onmessage=e=>end(e.data);
+   worker.postMessage({w:shot.w,h:shot.h,data,tool},[data.buffer])
+  };
+  timer=setTimeout(end,30000);begin(shot.data)
  })
 }
 // One photo from the phone's own camera, measured and saved like the live
-// check. It is measured at up to three sizes, and two of them must agree.
-async function phoneShot(photo){
+// check. It is measured at two sizes side by side, and they must agree. A size
+// refused because of the spreader gets a second go at once; if the two still
+// do not settle it, a third size may.
+async function phoneShot(photo,kept=null){
  if(busy||captureSession||!routeCanStart())return;
  if(photo.type&&!/^image\//i.test(photo.type))return toast('Take a photo, not a video.');
- const s={slot:routeProgress?.slot,tool:currentTool(),lens:phoneLens(),locator:pref('autoGPS')==='0'?null:startLocator()},capturedAt=now();
+ const s={slot:routeProgress?.slot,tool:currentTool(),lens:phoneLens(),locator:pref('autoGPS')==='0'||kept&&Date.now()-kept.stamp>120000?null:startLocator()},capturedAt=kept?.capturedAt||now(),stamp=kept?.stamp||Date.now();
  const url=URL.createObjectURL(photo),img=new Image(),shots=[];let failed='';
- busy=true;$('loading').textContent='Measuring the photo…';$('loading').hidden=false;showWork();
+ const unread=()=>arrivedStore(stamp,old=>old&&{...old,refused:true}).catch(()=>{});
+ busy=true;$('loading').textContent='Measuring the photo…';$('loading').hidden=false;showWork();warmStill();
  try{
   const head=await photo.arrayBuffer(),stated=photoLens(head),gps=gpsFromJPEG(head);
+  if(!kept)arrivedStore(stamp,()=>({bytes:head,type:photo.type||'image/jpeg',capturedAt,stamp,position:s.slot?.position||pendingPosition||m?.position||'',place:placeNow(),run:s.slot?.id||'',spot:s.slot?.key||''})).catch(e=>console.error('Keep photo',e)).then(()=>arrivedAll()).then(all=>all.filter(a=>a.refused&&a.stamp<stamp).forEach(a=>arrivedClear(a.stamp)),()=>{});
   img.src=url;await img.decode();
   const W=img.naturalWidth,H=img.naturalHeight,long=Math.max(W,H),short=Math.min(W,H);
   if(stated&&!usualLens(stated))failed='The camera was zoomed. Set it to 1x and take the photo again.';
   else if(long<1200)failed='The photo is too small to measure. Take it again.';
   else{
-   // A photo cut to another shape than 4:3 sees less of the same lens.
-   const cut=1.25*Math.max(long,short/.75)/Math.hypot(W,H),view=stillLens(s,{stated}),lens=cut>1.01?(view||1)*cut:view;
+   const view=photoView(W,H,stated,s.lens.still);
    const thumb=canvasFor(126,92);thumb.getContext('2d').drawImage(img,0,0,126,92);
    const preview=thumb.toDataURL('image/jpeg',.8);
-   for(const size of [1920,1600,1760]){
+   const look=(size,whole=false)=>{
     const k=Math.min(1,size/long),w=Math.round(W*k),h=Math.round(H*k),canvas=canvasFor(w,h),g=canvas.getContext('2d',{willReadFrequently:true});
     g.imageSmoothingQuality='high';g.drawImage(img,0,0,w,h);
-    shots.push(await measureStill(s,{canvas,data:g.getImageData(0,0,w,h).data,w,h,preview,still:true,size:[W,H],stated,lens}));
-    if(shots.length>1&&phonePair(shots,s.tool.vol))break;
-    if(shots.length===2&&!shots.some(r=>r.sample.ds))break
-   }
-   const pair=phonePair(shots,s.tool.vol)||[shots.find(r=>!r.sample.ds)||shots[0],...shots.filter(r=>!r.sample.ds).slice(1,2)];
+    return measureStill(s,{canvas,data:g.getImageData(0,0,w,h).data,w,h,preview,still:true,size:[W,H],stated,view,whole})
+   };
+   // Refused because of the spreader, mostly for a lean: look for it as a whole.
+   const twice=async size=>{
+    const first=await look(size);shots.push(first);
+    if(!['angle','tubeAngle','noTube','outline','noSpreader'].includes(first.sample.reason))return;
+    const again=await look(size,true);
+    if(again.sample.ds)shots.push(again);else if(again.sample.alone)first.alone=true
+   };
+   await Promise.all([twice(1920),twice(1600)]);
+   let found=phonePair(shots,s.tool.vol);
+   if(!found&&shots.some(r=>r.sample.ds)){shots.push(await look(1760,!shots.some(r=>r.sample.ds&&!r.whole)));found=phonePair(shots,s.tool.vol)}
+   // From high up over a very wide patch the spreader is small: look closer.
+   if(!found&&long>=2400&&shots.some(r=>r.sample.height>550)&&!shots.every(r=>r.alone)){shots.push(await look(2560));found=phonePair(shots,s.tool.vol)}
+   // What a plain look read has to be confirmed, never replaced.
+   if(found&&shots.some(r=>r.sample.ds&&!r.whole&&!phonePair([r,found[0]],s.tool.vol)&&found.every(f=>f.whole)))found=null;
+   if(!found&&shots.length&&shots.every(r=>r.alone))for(const r of shots)r.sample.reason='noSpreader';
+   // The lens itself, whatever shape the photo was cut to.
+   for(const r of shots)if(r.sample.lens)r.sample.lens=+(r.sample.lens/view.cut).toFixed(3);
+   const pair=found||[shots.find(r=>!r.sample.ds)||shots[0],...shots.filter(r=>!r.sample.ds).slice(1,2)];
    const agreed=pair.length===2&&pair.every(r=>r.sample.ds),first=pair[0];
    const row=r=>({...r.sample,preview,of:5,still:true,size:r.size,...(r.stated?{stated:+r.stated.toFixed(3)}:{})});
    const spare={ds:null,reason:'skipped',preview,of:5,...(agreed?{unused:true}:{})};
@@ -281,27 +391,28 @@ async function phoneShot(photo){
    if(!agreed&&first.sample.ds)rows[0]={...row(first),ds:null,reason:'incomplete'};
    const file=await photoFrom(shots[0].canvas,.92);if(!file)throw Error('encode');
    const fix=gps?Promise.resolve(gps):s.locator?s.locator.take():null;
-   const audit={mode:'Phone photo',rows,pick:0,capturedAt,simulation:false,version:APP_VERSION,photos:shots.map(r=>r.sample.ds?'read':r.sample.reason),lens:s.lens};
+   const audit={mode:'Phone photo',rows,pick:0,capturedAt,arrived:stamp,simulation:false,version:APP_VERSION,photos:shots.map(r=>(r.whole?'whole ':'')+(r.sample.ds?'read':r.sample.reason)),lens:s.lens};
    shots.forEach(r=>{r.canvas.width=0});
    busy=false;
    if(!first.scan)failed='The photo could not be measured in time. Take it again.';
    else{
     $('loading').textContent='Reading photograph…';
     const save=()=>acceptFile(file,'camera',null,{slot:s.slot,audit,fix,tool:s.tool,scan:first.scan,w:first.w,h:first.h});
+    if(!agreed)unread();
     if(!agreed||!samePatch(first.sample,.013))return save();
     $('loading').hidden=true;
-    displayOutcome('verify','Same patch again?','This looks like the patch you saved last.','Go to the next patch',startShot);
+    displayOutcome('verify','Same patch again?','This looks like the patch you saved last.','Go to the next patch',()=>{arrivedClear(stamp);startShot()});
     $('outSecondary').textContent='Save it again';$('outSecondary').onclick=()=>{outcome.close();save()};return
    }
   }
  }catch(e){console.error('Phone photo',e);failed='The photo could not be opened. Take it again.'}
- finally{URL.revokeObjectURL(url);if(failed){busy=false;$('loading').hidden=true;$('loading').textContent='Reading photograph…'}}
- s.locator?.finish();failedShots++;
+ finally{URL.revokeObjectURL(url);stillWorkers.splice(0).forEach(w=>w.terminate());if(failed){busy=false;$('loading').hidden=true;$('loading').textContent='Reading photograph…'}}
+ s.locator?.finish();failedShots++;unread();
  displayOutcome('retry','Retake',failed,'Retake now',startShot);$('outSecondary').hidden=true
 }
 // Two sizes of one photo that both read and give the same diameters.
 function phonePair(shots,vol){
- const read=shots.filter(r=>r.sample.ds);
+ const read=shots.filter(r=>r.sample.ds).sort((a,b)=>!!a.whole-!!b.whole||b.w-a.w);
  for(let i=1;i<read.length;i++)for(let j=0;j<i;j++)if(compareBurst([read[j].sample,read[i].sample,read[i].sample].map(r=>({...r,of:5})),vol).ok)return [read[j],read[i]];
  return null
 }
@@ -420,7 +531,7 @@ async function collect(s){
 function analyseOne(s,shot){
  return new Promise((resolve,reject)=>{
   if(!s.worker&&!s.noWorker){
-   try{s.worker=new Worker('scan-worker.js')}catch{}
+   try{s.worker=scanWorker()}catch{}
   }
   const fallback=()=>{
    s.worker?.terminate();s.worker=null;
@@ -444,7 +555,7 @@ async function takeSeries(s){
  s.taking=true;
  // Any live frames were of the phone as it was held then.
  s.dimensions=null;s.pool?.forEach(p=>{clearTimeout(p.timer);p.worker.terminate()});s.pool=null;
- if(!s.noWorker)try{s.worker=new Worker('scan-worker.js')}catch{}
+ if(!s.noWorker)try{s.worker=scanWorker()}catch{}
  $('shutter').disabled=true;$('shutter').hidden=true;$('workBar').hidden=false;
  $('workFill').style.width='5%';$('liveCounter').textContent='';
  if(s.simulation){$('liveMode').textContent='Simulated burst';$('liveView').hidden=true}
@@ -535,5 +646,5 @@ document.addEventListener('visibilitychange',()=>{
 window.addEventListener('pagehide',()=>{if(captureSession?.stream)endCapture()});
 // Back from the phone's camera without a photo. Older iPhones do not say so:
 // there the next tap on the page tells it.
-$('camera').addEventListener('cancel',()=>{phoneOpen=false});
-document.addEventListener('pointerdown',()=>{phoneOpen=false},true);
+$('camera').addEventListener('cancel',()=>{phoneOpen=false;cameraNote(false)});
+document.addEventListener('pointerdown',()=>{if(phoneOpen)cameraNote(false);phoneOpen=false},true);

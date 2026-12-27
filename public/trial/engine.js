@@ -1,5 +1,7 @@
 'use strict';
-const dist=(a,b)=>Math.hypot(b[0]-a[0],b[1]-a[1]), clamp=(x,l,h)=>Math.max(l,Math.min(h,x)), med=a=>a.slice().sort((a,b)=>a-b)[Math.floor(a.length/2)], polar=(o,r,t)=>[o[0]+r*Math.cos(t),o[1]+r*Math.sin(t)];
+// Math.hypot does the same and is several times slower on a phone.
+const hypot=(a,b,c=0)=>Math.sqrt(a*a+b*b+c*c);
+const dist=(a,b)=>hypot(b[0]-a[0],b[1]-a[1]), clamp=(x,l,h)=>Math.max(l,Math.min(h,x)), med=a=>a.slice().sort((a,b)=>a-b)[Math.floor(a.length/2)], polar=(o,r,t)=>[o[0]+r*Math.cos(t),o[1]+r*Math.sin(t)];
 function solve(A){
  let n=A.length;
  for(let j=0;j<n;j++){
@@ -88,11 +90,11 @@ function detect(data,w,h,seed,mode='auto'){
  raw[i]=clamp(.4*raw[i]+.75*smooth*clamp((v-24)/40,0,1)*clamp(1.4+4*blue,0,1),0,1)
  }
  const score=blur(raw,w,h,Math.max(3,Math.round(short*.021)));
- if(tag){let mid=tag.reduce((a,p)=>[a[0]+p[0]/4,a[1]+p[1]/4],[0,0]),r=dist(tag[0],tag[2])*.62;for(let i=0;i<n;i++)if(Math.hypot(i%w-mid[0],(i/w|0)-mid[1])<r)score[i]=0}
+ if(tag){let mid=tag.reduce((a,p)=>[a[0]+p[0]/4,a[1]+p[1]/4],[0,0]),r=dist(tag[0],tag[2])*.62;for(let i=0;i<n;i++)if(hypot(i%w-mid[0],(i/w|0)-mid[1])<r)score[i]=0}
  let center=seed||[w/2,h/2],base=short*.23;
  if(!seed){
  let best=0,t=blur(score,w,h,Math.round(short*.17));
- for(let i=0;i<n;i+=3){let x=i%w,y=i/w|0,s=t[i]-.45*Math.hypot(x/w-.5,y/h-.5);
+ for(let i=0;i<n;i+=3){let x=i%w,y=i/w|0,s=t[i]-.45*hypot(x/w-.5,y/h-.5);
  if(s>best){best=s;center=[x,y]}}
  }
  if(!seed)for(let j=0;j<4;j++){

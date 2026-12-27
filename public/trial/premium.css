@@ -467,5 +467,10 @@ footer{padding-bottom:max(32px,env(safe-area-inset-bottom))}
 /* The question and both buttons must fit without scrolling. */
 #outcome.odd .bigSign{display:none}#outcome.odd #outMessage{font-size:18px}#outcome.odd #outGPS{margin:8px 0}#outcome.odd #outPrimary{margin-top:6px}
 #outcome .bigDepth{display:block;font-size:52px;line-height:1.15;letter-spacing:-1px}
+#outcome .bigDepth small{font-size:26px;letter-spacing:0;font-weight:600}
+#outcome .bigAcross,#outcome .bigPlace{display:block;font-size:26px;line-height:1.25;font-weight:700}
+#outcome .bigPlace{font-size:21px;font-weight:600;margin-top:4px}
+#outcome .outNotes{display:block;font-size:15px;line-height:1.35;font-weight:500;margin-top:8px;opacity:.92}
+#undoBar{display:flex;align-items:center;gap:12px;justify-content:space-between;background:#fff3d6;color:#3d2500;border-radius:12px;padding:10px 14px;margin:0 0 12px;font-weight:600}#undoBar[hidden]{display:none}
 
 .trialBar{background:#ffd23f;color:#2b2100;padding:9px 16px;text-align:center;font-size:14px;line-height:1.35}

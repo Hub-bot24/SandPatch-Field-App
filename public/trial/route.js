@@ -118,7 +118,15 @@ function routeCursor(p,rows){
 function routeSkips(){
  const rows=[];
  for(const p of routeStore.plans){
-  const done=routeCursor(p,records).done;
+  const {done,slot,group}=routeCursor(p,records);
+  // A form filled half way through a run must not look like the whole run. A run
+  // of numbered stops has no known end, so there only the stop can be unfinished.
+  if(slot&&!p.closed&&done.size){
+   const here=group.filter(s=>done.has(s.key)).length;let all=0;
+   if(!p.quick)for(let i=0;i<routeCount(p);i++)all+=routeOrder(p,routeAt(p,i)).length;
+   if(!p.quick||here)rows.push({road:slot.road,project:slot.project,lot:slot.lot,direction:slot.direction,position:slot.position,chain:slot.chain,stop_no:p.quick?slot.station+1:'',open:true,
+    reason:p.quick?'Stop not finished, '+here+' of '+group.length+' spots tested so far':'Run not finished, '+done.size+' of '+all+' spots tested so far'})
+  }
   for(const [key,reason] of Object.entries(p.skipped||{})){
    const s=done.has(key)?null:routeOrder(p,+key.split('-')[0]).find(x=>x.key===key);
    if(s)rows.push({road:s.road,project:s.project,lot:s.lot,direction:s.direction,position:s.position,chain:s.chain,stop_no:p.quick?s.station+1:'',reason})
@@ -126,6 +134,37 @@ function routeSkips(){
  }
  return rows
 }
+// Two fixes can never be further apart than the road between them. So a fix that
+// is, compared with the stops around it, means the wrong stop or chainage. One
+// wrong test must not put the question on its neighbours too, so the closest
+// four stops decide together. The first test of a run is held against earlier
+// runs on the same road that day.
+const groundGap=(a,b)=>{const rad=Math.PI/180;return 6371000*Math.hypot((b.lon-a.lon)*rad*Math.cos((a.lat+b.lat)/2*rad),(b.lat-a.lat)*rad)};
+function routeFar(state,rows){
+ const s=state?.route,a=state?.gps;if(!s||!a||!(a.acc<=100))return '';
+ const stops=new Map(),here=s.chain===''?'Stop '+(s.station+1):'CH '+s.chain;let still=null;
+ for(const r of rows){
+  const o=r.m.route,b=r.m.gps,own=o?.id===s.id;
+  if(r.m===state||r.m.sample||!o||!b||!(b.acc<=100)||own&&o.key===s.key)continue;
+  if(!own&&(['road','project','lot'].some(k=>o[k]!==s[k])||!(Math.abs(Date.parse(b.at)-Date.parse(a.at))<432e5)))continue;
+  // Numbered stops have no distance between them. Only one stop can be checked.
+  const same=own&&o.station===s.station;if(!same&&(s.chain===''||o.chain===''))continue;
+  const road=same?0:Math.abs(o.chain-s.chain),metres=groundGap(a,b),over=metres-road-a.acc-b.acc,id=same?'here':String(o.chain);
+  // The other way round: the chainage moved on and the phone did not. The later
+  // of the two is asked about.
+  if(own&&road>=100&&metres<=Math.min(30,.2*road)&&a.acc<=20&&b.acc<=20&&Date.parse(b.at)<Date.parse(a.at)&&(!still||metres<still.metres))still={metres,o};
+  if(!stops.has(id))stops.set(id,{road,all:0,far:0,worst:null});
+  const stop=stops.get(id);stop.all++;
+  if(over>Math.max(200,.2*road)){stop.far++;if(!stop.worst||over>stop.worst.over)stop.worst={over,metres,same,o}}
+ }
+ const near=[...stops.values()].sort((x,y)=>x.road-y.road).slice(0,4),far=near.filter(x=>2*x.far>x.all);
+ if(!far.length||far.length<Math.max(Math.min(2,near.length),near.length/2))return still?'Check the chainage: this photo was taken at the same place as the test at CH '+still.o.chain+', but is saved as CH '+s.chain+'.':'';
+ const {metres,same,o}=far.map(x=>x.worst).reduce((x,y)=>y.over>x.over?y:x),away=metres>=1000?format(metres/1000,1)+' km':Math.round(metres/10)*10+' m';
+ return same?'Check the stop: this photo was taken '+away+' from the others saved at '+here+'.':
+  'Check the chainage: this photo was taken '+away+' from the test at CH '+o.chain+', but is saved as CH '+s.chain+'.'
+}
+// How a saved test is named when the app has to point at it.
+const testName=r=>[r.fields.road,r.m.route?routeLine(r.m.route):[r.fields.chain&&'CH '+r.fields.chain+' m',r.m.position].filter(Boolean).join(' · ')].filter(Boolean).join(', ')||'the test of '+String(r.fields.date||'').replace('T',' ');
 function stationText(s){return s.chain===''?'Stop '+(s.station+1):'CH '+s.chain+' m'}
 function routeLine(s){return s?stationText(s)+' · '+s.position:'Run complete'}
 function routeMap(group,cursor){
@@ -220,7 +259,8 @@ function routeRefresh(){
  routeReady=true;
  const p=routeActive();
  routeProgress=p?routeCursor(p,records):null;
- routePaint()
+ routePaint();
+ if(p?.fixed&&!routeFixStuck&&!routeFixing&&routeBehind(p).length)setTimeout(()=>routeFollow(p),0)
 }
 function routePaint(){
  const p=routeActive(),next=routeProgress?.slot;
@@ -281,10 +321,11 @@ function routeReview(){
 }
 function routeSaved(row){
  const s=row.m.route;if(!s||routeActive()?.id!==s.id)return false;
- const next=routeProgress.slot,v=values(row.m),change=next&&next.direction!==s.direction;
+ const next=routeProgress.slot,change=next&&next.direction!==s.direction;
  const p=routeActive(),boundary=stopFinished(p,routeProgress);
  const label=next?(next.station!==s.station?'Next stop · ':change?'Change to ':'Next · ')+next.position+(next.chain===''?'':' · CH '+next.chain):'Run complete';
- displayOutcome('passed','Saved on device',format(v.depth,2)+' mm · '+routeLine(s)+smoothNote(v.depth)+laneNote(row),label,()=>next?openScanner():homeScreen());
+ displayOutcome('passed','Saved on device','',label,()=>next?openScanner():homeScreen());
+ savedMessage(row,routeLine(s),[laneNote(row).replace(/^\. /,'')]);
  $('outTurn').hidden=!boundary;
  if(boundary){
   $('outTurn').textContent='Finish run';
@@ -401,10 +442,9 @@ function extraMenu(){
 }
 // Correct a test saved against the wrong position. The photo, readings and GPS
 // stay as they are. A position that already has a test swaps with it.
-function relabelled(r,slot){
- const was=r.m.route,note='Moved from '+routeLine(was)+'.';
+function relabelled(r,slot,note='Moved from '+routeLine(r.m.route)+'.',time=Date.now()){
  const place=state=>({...state,route:cp(slot),position:slot.position});
- return {...r,time:Date.now(),m:place(r.m),original:r.original?place(r.original):r.original,
+ return {...r,time,m:place(r.m),original:r.original?place(r.original):r.original,
   fields:{...r.fields,...Object.fromEntries(['road','project','lot','chain','direction'].map(k=>[k,slot[k]])),notes:[r.fields.notes,note].filter(Boolean).join(' ')}}
 }
 async function routeMove(row,slot){
@@ -433,6 +473,50 @@ function routeMoveMenu(at){
   })
  })
 }
+// Correct the road name or direction of a whole run. The plan changes first and
+// is marked, then its saved tests follow one at a time, so a closed app or a full
+// phone never leaves half a run behind: the rest follow at the next start.
+function routeBehind(p){
+ if(!p?.fixed)return [];
+ return records.filter(r=>{
+  const s=r.m.route;if(r.m.sample||s?.id!==p.id||keptRows.has(r.id))return false;
+  const slot=routeOrder(p,s.station).find(x=>x.key===s.key);
+  return slot&&['road','project','lot','direction','position'].some(k=>slot[k]!==s[k])
+ }).sort((a,b)=>a.time-b.time)
+}
+let routeFixing=false,routeFixStuck=false;
+async function routeFollow(p,report=()=>{}){
+ if(routeFixing||busy||dirty)return;
+ const rows=routeBehind(p);if(!rows.length)return;
+ routeFixing=busy=true;const from=Date.now();
+ try{
+  for(const [i,r] of rows.entries()){
+   report(i+1,rows.length);
+   const slot=routeOrder(p,r.m.route.station).find(x=>x.key===r.m.route.key);
+   await storeRow('swap',relabelled(r,slot,'',from+i),was=>was?.time===r.time)
+  }
+ }catch(e){routeFixStuck=true;console.error('Correct run',e);toast('Not all tests have the new name yet. Open the app again to finish.')}
+ finally{routeFixing=busy=false;await refreshBook().catch(()=>{})}
+}
+function routeCorrect(){
+ const p=routeActive();if(!p)return;
+ modal('Correct this run','<div class="runBox" id="fixRun"><p>Changes the run and every test already saved on it. Photos and readings stay as they are.</p><div class="runGrid"><label>Road name<input id="fixRoad" autocomplete="off"></label><label>Project<input id="fixProject"></label><label>Lot<input id="fixLot"></label></div>'+
+ '<h3 class="layoutTitle" id="fixTitle">Which way does your lane run?</h3><div id="fixHeading" class="headingPick" role="group" aria-labelledby="fixTitle">'+routeNames.map(d=>'<button type="button" data-heading="'+d+'" aria-label="'+headingWords[d]+'" aria-pressed="'+(d===p.heading)+'">'+d+'</button>').join('')+'</div><p id="runError" role="alert"></p><button class="btn primary full" id="fixSave">Save the correction</button></div>');
+ $('fixRoad').value=p.road;$('fixProject').value=p.project;$('fixLot').value=p.lot;let heading=p.heading;
+ $('fixHeading').querySelectorAll('button').forEach(b=>b.onclick=()=>{heading=b.dataset.heading;$('fixHeading').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+ on('fixSave',async()=>{
+  try{
+   if(records.some(r=>r.m.route?.id===p.id&&keptRows.has(r.id)))throw Error('A photo is still being stored. Try again in a moment.');
+   const next=checkPlan({...cp(p),road:$('fixRoad').value.trim(),project:$('fixProject').value.trim(),lot:$('fixLot').value.trim(),heading,fixed:true});
+   // What was set for the road goes with it.
+   const guide=guideOf(p),stone=stoneRoads()[stoneKeyOf(p)],list=listSettings(),old=list.jobs?.[jobKey({fields:p})];
+   routeUse(next);guideKeep(next,guide);if(stone)stoneKeep(stoneKeyOf(next),stone.value,stone.last);
+   if(old)persist(listPref,JSON.stringify({...list,jobs:{...list.jobs,[jobKey({fields:next})]:old}}));
+   routeFixStuck=false;await routeFollow(next,(i,n)=>toast('Correcting test '+i+' of '+n+'. Keep the app open.'));
+   homeScreen();if(!routeFixStuck)toast('Corrected: '+next.road+', '+next.heading+' first.'+(p.archived?.length?' Tests already exported and removed keep the old name.':''))
+  }catch(e){if($('runError'))routeError(e);else toast(e.message)}
+ })
+}
 function routeRepair(){
  confirmM('Repair run settings?','Saved tests, photos and readings stay on this phone. Only the unfinished run list is cleared, so set the run up again.','Repair',()=>{
   persist(routeKey+'.damaged',pref(routeKey));persist(routeKey,'');
@@ -446,13 +530,14 @@ function routeMenu(){
  if(!routeStore.plans.length)return routeForm();
  const p=routeActive();
  modal('Road runs','<div class="runBox">'+(p?'<p><b>'+runSummary(p)+'</b><br>'+esc(routeLine(routeProgress.slot))+' · '+routeProgress.done.size+' completed</p><button id="runContinue" class="btn primary full">Back to field</button>'+(routeProgress.slot?'<button class="btn full" id="runSides">Lanes &amp; shoulders</button>':'')+(routeProgress.slot?'':'<button class="btn full" id="runSend">Export job</button><button class="btn full" id="runBackup">Back up</button>')+'<button class="btn full" id="runOff">'+(routeProgress.slot?'Pause run':'Close this run')+'</button>':'')+
- '<button class="btn dark full" id="runNew">Set up a new run</button>'+
+ (p?'<button class="btn full" id="runFix">Correct road name or direction</button>':'')+'<button class="btn dark full" id="runNew">Set up a new run</button>'+
  routeStore.plans.map((r,i)=>r.id===p?.id?'':'<button class="btn full runOld" id="runOld'+i+'">Resume '+runSummary(r)+'</button>').join('')+'<p id="runError" role="alert"></p></div>');
  if(p){
   on('runContinue',()=>{closeM();homeScreen();routePaint()});if($('runSides'))on('runSides',routeShoulders);
   if($('runSend')){on('runSend',exportJob);on('runBackup',storageMenu)}
   on('runOff',()=>{try{routeUse(null)}catch(e){routeError(e)}})
  }
+ if(p)on('runFix',routeCorrect);
  on('runNew',routeForm);
  routeStore.plans.forEach((r,i)=>{if(r.id!==p?.id)on('runOld'+i,()=>{try{routeUse(r)}catch(e){routeError(e)}})})
 }

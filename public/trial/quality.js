@@ -64,7 +64,9 @@ function squareSides(gray,w,h,target){
 // finds the radius that best divides mostly sand from mostly stone, like
 // judging the average edge by eye. Sand and stone brightness are read near
 // that direction, so uneven light is followed instead of measured.
-function traceSand(rect,N,inner=0,band=null,white=255,shade=null){
+function traceSand(rect,N,inner=0,band=null,white=255,shade=null,wide=40){
+ // On a very small patch little sand shows between the spreader and the edge.
+ const ripe=e=>wide>40?Math.max(e*.88,Math.min(inner+16,e-5)):e*.88;
  const RAYS=180,MAX=N/2-4,wrap=j=>(j+RAYS)%RAYS,gray=new Float32Array(N*N);
  // A pixel that is half sand and half stone is half as bright in light, but
  // well over half-way in the stored values, which pushes the edge outwards.
@@ -90,15 +92,15 @@ function traceSand(rect,N,inner=0,band=null,white=255,shade=null){
  let center=[N/2,N/2],guess=null,result=null;
  const core=[],far=[];
  for(let y=0;y<N;y+=2)for(let x=0;x<N;x+=2){
-  const d=Math.hypot(x-N/2,y-N/2),v=gray[y*N+x];
+  const d=hypot(x-N/2,y-N/2),v=gray[y*N+x];
   if(v===v)if(d<Math.max(50,inner+24))core.push(v);else if(d>MAX*.97)far.push(v)
  }
- if(far.length<200&&inner){far.length=0;for(let y=0;y<N;y+=2)for(let x=0;x<N;x+=2){const v=gray[y*N+x];if(v===v&&Math.hypot(x-N/2,y-N/2)>MAX*.8)far.push(v)}}
+ if(far.length<200&&inner){far.length=0;for(let y=0;y<N;y+=2)for(let x=0;x<N;x+=2){const v=gray[y*N+x];if(v===v&&hypot(x-N/2,y-N/2)>MAX*.8)far.push(v)}}
  if(core.length<200||far.length<200)return null;
  if(white>255&&shade){
   const road=Math.min(120,med(far)),more=(white-255)/(255-road);
   for(let i=0;i<gray.length;i++)if(shade[i]>.5&&gray[i]>road)gray[i]+=(gray[i]-road)*more;
-  core.length=0;for(let y=0;y<N;y+=2)for(let x=0;x<N;x+=2){const v=gray[y*N+x];if(v===v&&Math.hypot(x-N/2,y-N/2)<Math.max(50,inner+24))core.push(v)}
+  core.length=0;for(let y=0;y<N;y+=2)for(let x=0;x<N;x+=2){const v=gray[y*N+x];if(v===v&&hypot(x-N/2,y-N/2)<Math.max(50,inner+24))core.push(v)}
  }
  const sand0=med(core),stone0=med(far);
  for(let pass=0;pass<6;pass++){
@@ -120,7 +122,7 @@ function traceSand(rect,N,inner=0,band=null,white=255,shade=null){
    const a=[],b=[];
    for(let k=-7;k<=7;k++){
     const line=raw[wrap(j+k)],e=guess?guess[wrap(j+k)]:0;
-    const [a0,a1,b0,b1]=guess?[e*.62,e*.88,e*1.12,Math.min(MAX,e*1.4)]:[14,70,MAX*.94,MAX];
+    const [a0,a1,b0,b1]=guess?[e*.62,ripe(e),e*1.12,Math.min(MAX,e*1.4)]:[14,70,MAX*.94,MAX];
     for(let r=Math.round(a0);r<a1;r+=3)if(line[3*r+1]===line[3*r+1])a.push(line[3*r+1]);
     for(let r=Math.round(b0);r<b1;r+=3)if(line[3*r+1]===line[3*r+1])b.push(line[3*r+1])
    }
@@ -146,7 +148,7 @@ function traceSand(rect,N,inner=0,band=null,white=255,shade=null){
    let level=.5;
    if(guess){
     const e=guess[j],mean=(from,to)=>{let sum=0,n=0;for(let r=Math.round(from);r<to;r++)if(p[r]===p[r]){sum+=p[r];n++}return n>3?sum/n:NaN};
-    const inner=mean(.6*e,.88*e),end=Math.min(top,1.4*e);
+    const inner=mean(.6*e,ripe(e)),end=Math.min(top,1.4*e);
     // Where the photo ends soon after the sand, what road there is will do.
     const outer=mean(Math.min(1.12*e,Math.max(e+6,end-12)),end);
     split.push(inner-outer>0?inner-outer:0);
@@ -161,7 +163,7 @@ function traceSand(rect,N,inner=0,band=null,white=255,shade=null){
   // are bridged from their neighbours and never used for a diameter.
   const skip=radius.map(()=>false);
   if(band!==null){
-   const usual=med(radius.filter(r=>r>0))||1,half=Math.asin(Math.min(1,40/Math.max(40,usual)));
+   const usual=med(radius.filter(r=>r>0))||1,half=Math.asin(Math.min(1,wide/Math.max(wide,usual)))+(wide>40?.12:0);
    for(let j=0;j<RAYS;j++)skip[j]=Math.abs((j*2*Math.PI/RAYS-band+5*Math.PI)%(2*Math.PI)-Math.PI)<half;
    for(let j=0;j<RAYS;j++)if(skip[j]){
     let a=1,b=1;while(skip[wrap(j-a)]&&a<RAYS)a++;while(skip[wrap(j+b)]&&b<RAYS)b++;
@@ -207,7 +209,7 @@ function aboutMiddle(t){
  return out
 }
 // Limits set on simulated seals, then checked on patches they were not set on.
-const edgeLimits={linear:true,burnt:1,split:.45,contrast:.3,pale:.25,unseen:.3,grain:.045,rougher:1.35,rough:.065,bump:.2,dent:.1,alike:.55,weakRays:14};
+const edgeLimits={linear:true,burnt:1,split:.45,contrast:.3,pale:.25,unseen:.3,grain:.045,rougher:1.35,rough:.065,bump:.2,dent:.1,alike:.55,weakRays:14,gap:24,past:1.015,eighth:9,fewer:27,even:.03,damp:.22,damper:.06};
 // Average change between points 2 mm apart in a band around the traced edge.
 // Stone is grainy and sand is smooth, even when the sand is in shade.
 function edgeGrain(rect,N,t,from,to){
@@ -308,26 +310,70 @@ function bridgeSide(t,rect,N){
  out.forEach((v,j)=>{if(v){t.radius[j]=near[j]?Math.max(oval[j],Math.min(t.radius[j],end[j])):oval[j];t.skip[j]=true}});
  return true
 }
-function measureSand(rect,N,hole=0,band=null,dim=null,white=255,evened=false){
- const t=traceSand(rect,N,hole,band,white,evened?dim:null),none={center:[N/2,N/2],base:N*.3,good:false,mixed:false,coverage:0,spread:1,cut:false,weak:[0,1,2,3,4,5,6,7],
+// A small gap of sunlit ground between two shadows, such as the phone's and the
+// hand's. Dust thrown past the sand shines there and pushes the edge out (13 mm
+// on a real photo), while the shade beside it hides the same dust. So across
+// the gap the edge may not lie much further out than in the shade on both sides.
+function litGap(t,dimmed){
+ let held=false;const n=t.radius.length,lit=dimmed.map(d=>d[0]<.45),side=(j,d)=>{
+  const r=[];for(let k=0;k<6;k++){const q=(j+d*k+2*n)%n;if(!lit[q]&&!t.skip[q])r.push(t.radius[q])}
+  return r.length>3?med(r):0
+ };
+ for(let s=0;s<n;s++){
+  if(!lit[s]||lit[(s+n-1)%n])continue;
+  let len=1;while(len<n&&lit[(s+len)%n])len++;
+  if(len>edgeLimits.gap)continue;
+  const a=side(s-1,-1),b=side(s+len,1);if(!a||!b)continue;
+  for(let k=0;k<len;k++){
+   const q=(s+k)%n,most=(a+(b-a)*(k+1)/(len+1))*edgeLimits.past;
+   if(!t.skip[q]&&t.radius[q]>most){t.radius[q]=most;held=true}
+  }
+ }
+ return held
+}
+// Sand that drew up water from a damp road is dark at its rim, and the edge is
+// then found where the dry sand ends, up to 12 mm too far in. That rim is still
+// smooth, unlike road: so the first few mm outside the edge are held against the
+// road further out, in every direction that is in the light.
+function dampRim(t,rect,N,dimmed){
+ const n=t.radius.length,at=(j,r)=>{
+  const a=j*2*Math.PI/n,x=Math.round(t.center[0]+r*Math.cos(a)),y=Math.round(t.center[1]+r*Math.sin(a)),i=4*(y*N+x);
+  return x<0||y<0||x>=N||y>=N||rect[i+3]!==255?NaN:(rect[i]+2*rect[i+1]+rect[i+2])/4
+ };
+ const grain=(from,to)=>{
+  const sums=t.radius.map((e,j)=>{let sum=0,count=0;for(let r=e+from;r<e+to;r+=2){const a=at(j,r),b=at(j,r+4);if(a===a&&b===b){sum+=Math.abs(a-b)/(a+b+16);count++}}return [sum,count]});
+  return sums.map((_,j)=>{let sum=0,count=0;for(let k=-7;k<=7;k++){const [a,b]=sums[(j+k+n)%n];sum+=a;count+=b}return count?sum/count:NaN})
+ };
+ const near=grain(5,15),far=grain(32,64),seen=near.map((v,j)=>t.skip[j]||dimmed[j][0]>=.3?NaN:v/far[j]),lit=t.skip.filter((v,j)=>!v&&dimmed[j][0]<.3).length;
+ const below=limit=>seen.filter(v=>v<limit).length;
+ return lit>=n/6&&below(.6)>=edgeLimits.damp*lit&&below(.5)>=edgeLimits.damper*lit
+}
+function measureSand(rect,N,hole=0,band=null,dim=null,white=255,evened=false,wide=40,free=false){
+ const t=traceSand(rect,N,hole,band,white,evened?dim:null,wide),none={center:[N/2,N/2],base:N*.3,good:false,mixed:false,coverage:0,spread:1,cut:false,weak:[0,1,2,3,4,5,6,7],
   axes:[0,1,2,3].map(j=>[0,1].map(k=>polar([N/2,N/2],N*.3,j*Math.PI/4+k*Math.PI)))};
  if(!t)return none;
  const n=t.radius.length,angle=j=>j*2*Math.PI/n;
  const tube=t.skip.slice(),side=hole?bridgeSide(t,rect,N):false;
+ // How much of the ground around the edge was in hard shadow, and whether the
+ // shadow's own edge crosses the sand edge there.
+ const shadeAlong=()=>t.radius.map((e,j)=>{
+  if(!dim)return [0,0];
+  let sum=0,count=0,part=0;
+  for(let r=e*.85;r<e*1.2;r+=2){const x=Math.round(t.center[0]+r*Math.cos(angle(j))),y=Math.round(t.center[1]+r*Math.sin(angle(j)));if(x>=0&&y>=0&&x<N&&y<N){const v=dim[y*N+x];sum+=v;count++;if(v>.05&&v<.95)part++}}
+  return count?[sum/count,part/count]:[0,0]
+ });
+ let dimmed=shadeAlong(),plain=null;
+ if(hole&&dim&&!free&&litGap(t,dimmed)){
+  dimmed=shadeAlong();
+  // Holding the edge in never turns a refusal into a reading.
+  plain=measureSand(rect,N,hole,band,dim,white,evened,wide,true)
+ }
  // Compare the outline with a smooth, slightly oval shape.
  const wave=[0,1,2].map(k=>[Math.cos,Math.sin].map(f=>t.radius.reduce((s,r,j)=>s+r*f(k*angle(j)),0)*(k?2:1)/n));
  const base=wave[0][0],off=t.radius.map((r,j)=>(r-wave.reduce((s,[a,b],k)=>s+a*Math.cos(k*angle(j))+b*Math.sin(k*angle(j)),0))/base);
  const rough=Math.sqrt(off.reduce((s,v)=>s+v*v,0)/n);
  const inner=edgeGrain(rect,N,t,.7,.9),outer=edgeGrain(rect,N,t,1.04,1.18);
  // Smooth ground just outside the line is shaded sand, not the edge of the patch.
- // How much of the ground around the edge was in hard shadow, and whether the
- // shadow's own edge crosses the sand edge there.
- const dimmed=t.radius.map((e,j)=>{
-  if(!dim)return [0,0];
-  let sum=0,count=0,part=0;
-  for(let r=e*.85;r<e*1.2;r+=2){const x=Math.round(t.center[0]+r*Math.cos(angle(j))),y=Math.round(t.center[1]+r*Math.sin(angle(j)));if(x>=0&&y>=0&&x<N&&y<N){const v=dim[y*N+x];sum+=v;count++;if(v>.05&&v<.95)part++}}
-  return count?[sum/count,part/count]:[0,0]
- });
  // Road that was in hard shadow has lost its grain in the photo, so the test
  // cannot be made there; the contrast tests still apply.
  // Nor where the shadow's own edge crosses: half-lit road is smoothed too.
@@ -351,13 +397,20 @@ function measureSand(rect,N,hole=0,band=null,dim=null,white=255,evened=false){
   if(fit)oval=j=>terms(j).reduce((sum,v,a)=>sum+v*fit[a],0)
  }
  const weak=[],over=[],axes=[0,1,2,3].map(j=>[0,1].map(k=>{
-  // Each end is the average edge over 12 degrees either side.
-  let sum=0,bad=0,under=false;const mid=Math.round(turn+j*n/8+k*n/2);
-  for(let i=-span;i<=span;i++){const q=(mid+i+n)%n;sum+=t.skip[q]&&oval&&!(side&&!tube[q])?oval(q):t.radius[q];bad+=poor[q]||t.skip[q]&&!oval;under||=covered[q]}
-  if(under||bad>span/2)weak.push(2*j+k);
+  // Each end is the average edge over its eighth of the way round, so the four
+  // diameters together take in the whole outline and their mean is the same
+  // however the phone was turned. At least half of each eighth must be clear to see.
+  let sum=0,all=0,bad=0,under=false;const mid=Math.round(turn+j*n/8+k*n/2),wide=hole?n/16:span+.5;
+  for(let i=-Math.ceil(wide);i<=wide+1;i++){
+   const q=(mid+i+n)%n,part=clamp(wide+.5-Math.abs(i),0,1);
+   sum+=part*(t.skip[q]&&oval&&!(side&&!tube[q])?oval(q):t.radius[q]);all+=part;
+   if(hole?part:Math.abs(i)<=span){bad+=(hole?part:1)*(poor[q]||t.skip[q]&&!oval);under||=covered[q]}
+  }
+  if(under||bad>(hole?edgeLimits.eighth:span/2))weak.push(2*j+k);
   if(under)over.push(2*j+k);
-  return polar(t.center,sum/(2*span+1),angle(mid))
+  return polar(t.center,sum/all,angle(mid))
  }));
+ if(plain)for(const q of plain.weak)if(!weak.includes(q))weak.push(q);
  const levels=t.sand.slice().sort((a,b)=>a-b),bad=poor.filter(Boolean).length;
  // The sand must end inside the photo: not at the side of the view, and not
  // where the photo itself stops.
@@ -366,11 +419,12 @@ function measureSand(rect,N,hole=0,band=null,dim=null,white=255,evened=false){
   const p=polar(t.center,r,angle(j)),q=polar(t.center,r+4,angle(j)).map(Math.round);
   return Math.min(...p,N-p[0],N-p[1])<8||q[0]>=0&&q[1]>=0&&q[0]<N&&q[1]<N&&rect[4*(q[1]*N+q[0])+3]===0
  });
+ const damp=!!hole&&dampRim(t,rect,N,dimmed);
  // The outline in 60 directions, mm from its middle, to know a patch again.
  const ring=hole?Array.from({length:60},(_,j)=>+((t.radius[3*j]+t.radius[3*j+1]+t.radius[3*j+2])/6).toFixed(1)):null;
- return {center:t.center,base,ring,axes,weak,over,cut,coverage:1-bad/n,spread:rough,edges:[],outline:t,
+ return {center:t.center,base,ring,axes,weak,over,cut,damp,coverage:1-bad/n,spread:rough,edges:[],outline:t,
   mixed:levels[Math.floor(n*.1)]<levels[Math.floor(n*.9)]*.72,
-  good:rough<=edgeLimits.rough&&bad<=edgeLimits.weakRays&&!cut}
+  good:rough<=edgeLimits.rough&&bad<=(wide>40&&rough<=edgeLimits.even?edgeLimits.fewer:edgeLimits.weakRays)&&!cut&&!damp&&(!plain||plain.good)}
 }
 // Second look at a patch in hard shadow. The first evening-out is set from
 // the whole photo. Now that the sand is roughly traced, the shaded sand and
@@ -381,7 +435,7 @@ function evenShade(rect,before,dim,N,t,inner){
  for(let y=1;y<N;y+=2)for(let x=1;x<N;x+=2){
   const i=y*N+x;if(rect[4*i+3]!==255)continue;
   const d=dim[i],side=d>.95?1:d<.05?0:-1;if(side<0)continue;
-  const dx=x-t.center[0],dy=y-t.center[1],r=Math.hypot(dx,dy),e=t.radius[Math.round(((Math.atan2(dy,dx)/(2*Math.PI)+1)%1)*n)%n];
+  const dx=x-t.center[0],dy=y-t.center[1],r=hypot(dx,dy),e=t.radius[Math.round(((Math.atan2(dy,dx)/(2*Math.PI)+1)%1)*n)%n];
   if(!(e>0))continue;
   if(r>inner+10&&r<e*.93)S[side].push(before[i]);else if(r>e*1.08&&r<e*1.45)R[side].push(before[i])
  }
@@ -413,36 +467,42 @@ function sandLevel(share){
  for(const next of burntLevels){if(share<=next[0])return last[1]+(next[1]-last[1])*(share-last[0])/(next[0]-last[0]||1);last=next}
  return last[1]
 }
+const patchViews=[[1.7,345,640],[.62,95,150]];
 function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
- const taken=data;let frame=inspectFrame(data,w,h),hidden=null,shadeAt=null;
+ // A photo from the phone's own camera nearly always shows the spreader, so it is
+ // looked for first and the printed targets only without it.
+ let found=tool?.still?spreaderFrame(data,w,h,tool):null;
+ const taken=data;let frame=found&&(found.valid||tool.given)?found:inspectFrame(data,w,h),hidden=null,shadeAt=null;
  // No printed targets in view: use the spreader standing on the patch.
- if(!frame.valid&&!frame.count){
-  frame=spreaderFrame(data,w,h,tool);hidden=frame.hidden;delete frame.hidden;
+ if(frame===found||!frame.valid&&!frame.count){
+  frame=found||spreaderFrame(data,w,h,tool);hidden=frame.hidden;delete frame.hidden;
   // Hard shadow across the patch has been evened out; read the sand in that copy.
   if(frame.relit)data=frame.relit;shadeAt=frame.shadeAt;delete frame.relit;delete frame.shadeAt
  }
  if(!frame.valid&&quickReject)return {frame,good:false,weak:[0,1,2,3,4,5,6,7],mixed:false,axes:[]};
  if(!frame.valid)return {...detect(data,w,h,null,mode),frame};
- // The spreader view is wider, because no printed frame limits the patch.
+ // The sand is laid out flat, `u` half millimetres to a pixel. The spreader view is
+ // wider, because no printed frame limits the patch.
+ const read=u=>{
  const N=hidden?800:600,rect=new Uint8ClampedArray(N*N*4);
  // Sand the camera has burnt out to plain white carries no edge to read.
  const burnt=hidden?new Uint8Array(N*N):null;
  const dim=shadeAt?new Float32Array(N*N):null,before=shadeAt?new Float32Array(N*N):null,light=v=>255*(v/255)**2.2;
- const band=hidden&&frame.shadow!=null?frame.shadow:null,bandX=Math.cos(band),bandY=Math.sin(band),bandHalf=(tool?.tube>0?tool.tube:spreaderDefaults.tube)+6;
+ const band=hidden&&frame.shadow!=null?frame.shadow:null,bandX=Math.cos(band),bandY=Math.sin(band),bandHalf=((tool?.tube>0?tool.tube:spreaderDefaults.tube)+6)/u;
  const toPhoto=frame.compact?null:mapping(frameMM,frame.corners);
- const fromPixel=p=>frame.compact?p.map((v,j)=>frame.origin[j]+(v-N/2)*frame.pixelsPerMM/2):toPhoto([170+(p[0]-N/2)/2,170+(p[1]-N/2)/2]);
+ const fromPixel=p=>frame.compact?p.map((v,j)=>frame.origin[j]+(v-N/2)*frame.pixelsPerMM/2):toPhoto([170+(p[0]-N/2)*u/2,170+(p[1]-N/2)*u/2]);
  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
-  const [u,v]=fromPixel([x,y]),i=y*N+x,k=Math.round(v)*w+Math.round(u);
-  if(u<0||v<0||u>=w-1||v>=h-1)continue;
+  const [px,py]=fromPixel([x,y]),i=y*N+x,k=Math.round(py)*w+Math.round(px);
+  if(px<0||py<0||px>=w-1||py>=h-1)continue;
   // Part of the photo, but not sand to be read: the spreader and the tube's shadow.
-  if(hidden&&Math.hypot(x-N/2,y-N/2)<170&&hidden(u,v)||band!==null&&(x-N/2)*bandX+(y-N/2)*bandY>0&&Math.abs((y-N/2)*bandX-(x-N/2)*bandY)<bandHalf){rect[4*i+3]=128;continue}
-  if(frame.compact&&frame.points.some(pt=>(u-pt[0])**2+(v-pt[1])**2<(56*frame.pixelsPerMM)**2))continue;
+  if(hidden&&hypot(x-N/2,y-N/2)<170/u&&hidden(px,py)||band!==null&&(x-N/2)*bandX+(y-N/2)*bandY>0&&Math.abs((y-N/2)*bandX-(x-N/2)*bandY)<bandHalf){rect[4*i+3]=128;continue}
+  if(frame.compact&&frame.points.some(pt=>(px-pt[0])**2+(py-pt[1])**2<(56*frame.pixelsPerMM)**2))continue;
   for(let j=0;j<3;j++)rect[4*i+j]=data[4*k+j];
   if(burnt&&Math.max(taken[4*k],taken[4*k+1],taken[4*k+2])>=253)burnt[i]=1;
-  if(dim){dim[i]=shadeAt(u,v);before[i]=(light(taken[4*k])+2*light(taken[4*k+1])+light(taken[4*k+2]))/4}
+  if(dim){dim[i]=shadeAt(px,py);before[i]=(light(taken[4*k])+2*light(taken[4*k+1])+light(taken[4*k+2]))/4}
   rect[4*i+3]=255
  }
- const inner=hidden?Math.round(tool?.pad>0?tool.pad:spreaderDefaults.pad)+8:0;
+ const inner=hidden?Math.round((tool?.pad>0?tool.pad:spreaderDefaults.pad)/u)+8:0;
  // Share of a ring around the middle of the patch, between two distances from
  // it, that is burnt out to plain white. Shade is left out.
  const plainWhite=([ox,oy],from,to)=>{
@@ -454,15 +514,16 @@ function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
   }
   return all>200?plain/all:0
  },whiteRoad=t=>plainWhite(t.center,1.12*t.base,1.4*t.base);
- let first=measureSand(rect,N,inner,band,dim),white=255,share=0;
+ const wideBand=u===1?40:Math.max(40,bandHalf);
+ let first=measureSand(rect,N,inner,band,dim,255,false,wideBand),white=255,share=0;
  if(burnt&&first.base>0){
   // Share of the sunlit sand that is plain white. The half-way point between
   // road and sand then lies higher than the photo shows, and an edge set
   // without that reads up to 3% wide.
   share=plainWhite(first.center,inner+16,.9*first.base);white=sandLevel(share);
-  if(white>255)first=measureSand(rect,N,inner,band,dim,white)
+  if(white>255)first=measureSand(rect,N,inner,band,dim,white,false,wideBand)
  }
- const result=dim&&first.outline&&evenShade(rect,before,dim,N,first.outline,inner)?measureSand(rect,N,inner,band,dim,white,true):first;
+ const result=dim&&first.outline&&evenShade(rect,before,dim,N,first.outline,inner)?measureSand(rect,N,inner,band,dim,white,true,wideBand):first;
  delete result.outline;delete first.outline;
  result.burnt=+share.toFixed(3);
  if(white>255){
@@ -492,16 +553,25 @@ function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
   if(dist(o,frame.origin)/frame.pixelsPerMM>20||frame.points.some(pt=>dist(pt,o)/frame.pixelsPerMM<result.base/2+63))result.good=false;
  }
  // The spreader must stand well inside the sand, near the middle of the patch.
- if(hidden&&(dist(result.center,[N/2,N/2])>60||result.axes.flat().some(p=>dist(p,[N/2,N/2])<inner+16)))result.good=false;
+ if(hidden&&(dist(result.center,[N/2,N/2])>60/Math.min(1,u)||result.axes.flat().some(p=>dist(p,[N/2,N/2])<inner+16)))result.good=false;
  // Independent consistency check for a roughly elliptical footprint.
  // Opposite sums of squared inverse diameters must approximately agree.
  const inverse=result.axes.map(pair=>1/dist(...pair)**2);
  const a=inverse[0]+inverse[2],b=inverse[1]+inverse[3];
- // It depends on how the phone is turned, so where the whole outline was
- // checked as well, a little more is let through.
- if(!Number.isFinite(a+b)||2*Math.abs(a-b)/(a+b)>(hidden?.11:.09))result.good=false;
+ // Diameters taken over the whole way round are smoother, so they have to agree
+ // more closely than four narrow ones.
+ if(!Number.isFinite(a+b)||2*Math.abs(a-b)/(a+b)>(hidden?.08:.09))result.good=false;
  result.axes=result.axes.map(axis=>axis.map(fromPixel));
+ result.across=Math.round(result.base*u);if(result.ring)result.ring=result.ring.map(v=>+(v*u).toFixed(1));
  return {...result,frame}
+ };
+ const usual=read(1);if(!hidden||usual.good&&!usual.weak.length)return usual;
+ // A patch too wide or too small for that view is laid out once more at another
+ // size, and counts only when it then really is that wide or that small.
+ for(const [u,least,most] of patchViews){const other=read(u);if(other.good&&!other.weak.length&&other.across>=least&&other.across<=most)return other;
+  // Sand hardly wider than the spreader on it leaves no edge to trust.
+  if(u<1&&other.across<109&&usual.across<115&&other.spread<.06&&!usual.cut)usual.small=true}
+ return usual
 }
 function manualComplete(state){
  return state.manual.length===4&&state.manual.every(v=>Number.isFinite(v)&&v>0&&v<10000)
@@ -553,7 +623,7 @@ function fixture(kind='sun'){
  const marks=frameMM.concat(edgeMM);
  for(let i=0;i<w*h;i++){
   let x=((i%w)-440)/2,y=((i/w|0)-440)/2;
-  let sand=Math.hypot(x/95,y/90)<1;
+  let sand=hypot(x/95,y/90)<1;
   let light=(kind==='overcast'||kind==='pairCloud')?.68:(kind==='shade'||kind==='pairShade')&&x+y*.25<10?.40:1;
   let v=(sand?224+rnd()*16:26+rnd()*104)*light;
   if((kind==='blocked'||kind==='pairBlocked')&&x>55&&x<130&&Math.abs(y)<18)v=114;

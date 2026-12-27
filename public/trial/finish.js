@@ -36,15 +36,15 @@ async function dayForms(rows,all,saved){
   const [,road,lot]=JSON.parse(key),plain=x=>jobSlug(x,40).replace(/_/g,' '),base='Patch list - '+(plain(road)||'No road')+(lot?' - Lot '+plain(lot):'');let name=base;
   for(let n=2;used.has(name.toLowerCase());n++)name=base+' '+n;
   used.add(name.toLowerCase());
-  try{forms.push([name+'.xlsx',fillForm(await readForm(saved.file),r,listHead(r),listSkips(r))])}
+  try{forms.push([name+'.xlsx',fillForm(await readForm(saved.file),r,listHead(r),listSkips(r),checkColumn(r))])}
   catch(e){console.error(e);failed.push((road||'No road')+': '+(e?.told?e.message:'the form could not be filled.'))}
  }
  return {forms,failed}
 }
 async function dayZip(rows,forms,all,report=()=>{}){
- const lanes=laneColumn(all.filter(r=>!r.m.sample)),photos=[],items=[],results=[],lost=[];
+ const lanes=laneColumn(all.filter(r=>!r.m.sample)),checks=checkColumn(rows,all),photos=[],items=[],results=[],lost=[];
  for(const [i,r] of rows.entries()){
-  const data={...dataRow(r),lane_check:lanes.get(r.id)||''},{blob,...row}=r;
+  const data={...dataRow(r),lane_check:lanes.get(r.id)||'',check:checks.get(r.id)||''},{blob,...row}=r;
   // One unreadable photo must not hold back the rest of the day.
   try{
    const path=jobPhoto(r,i,data.status==='Retake'),crc=await blobCrc(blob);
