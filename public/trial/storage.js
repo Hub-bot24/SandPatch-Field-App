@@ -58,8 +58,13 @@ function connectionLabel(){
 // Install the offline copy without being asked. A new version waits until the
 // start screen is showing, so an update never interrupts a test.
 let updateReady=null;
+function updateIdle(){return !!m?.welcome&&!busy&&!captureSession&&!$('modal').open&&!$('outcome').open}
 function applyUpdate(){
- if(updateReady&&m?.welcome&&!busy&&!captureSession&&!$('modal').open&&!$('outcome').open){const w=updateReady;updateReady=null;w.postMessage('activate')}
+ if(!updateReady||!updateIdle())return;
+ const w=updateReady;updateReady=null;
+ // Nothing can be started in the second before the page opens again.
+ document.body.inert=true;setTimeout(()=>{document.body.inert=false},6000);
+ w.postMessage('activate')
 }
 async function autoOffline(){
  const sw=navigator.serviceWorker;if(!sw)return;
@@ -67,10 +72,19 @@ async function autoOffline(){
  sw.addEventListener('controllerchange',()=>{if(controlled)location.reload();controlled=true});
  try{
   const reg=await sw.register('./sw.js',{updateViaCache:'none'});
+  let asked=Date.now();
+  const ask=()=>{asked=Date.now();reg.update().catch(()=>{})};
   const waiting=()=>{if(reg.waiting&&sw.controller){updateReady=reg.waiting;applyUpdate()}};
   waiting();
   reg.addEventListener('updatefound',()=>reg.installing?.addEventListener('statechange',waiting));
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&navigator.onLine)reg.update().catch(()=>{})});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&navigator.onLine)ask()});
+  // A download cut off by poor signal is tried again while the start screen
+  // stays open, and an update held back by an open window goes in once it closes.
+  setInterval(()=>{
+   if(document.hidden||!updateIdle())return;
+   if(reg.waiting)return waiting();
+   if(!reg.installing&&navigator.onLine&&Date.now()-asked>60000)ask()
+  },5000);
   await sw.ready;await new Promise(r=>setTimeout(r,300));await checkOffline()
  }catch{connectionLabel()}
 }

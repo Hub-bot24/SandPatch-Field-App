@@ -401,7 +401,7 @@ function evenShade(rect,before,dim,N,t,inner){
 // White sand may burn out completely, as long as the road beside it has not.
 // Once more than this share of the road is plain white too, the edge reads wide.
 // The real photos made 3 times brighter have up to 10%, made 4 times 13 to 18%
-// and are then up to 1.6% wide. A paler road (26 December) gets there sooner.
+// and then need the correction below. A paler road (26 December) gets there sooner.
 const photoLimits={burnt:.18};
 // How bright sand really was, from how much of it the camera burnt out to
 // white (255 is full white). Sand is never one even shade, so the share that is
@@ -465,7 +465,19 @@ function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
  const result=dim&&first.outline&&evenShade(rect,before,dim,N,first.outline,inner)?measureSand(rect,N,inner,band,dim,white,true):first;
  delete result.outline;delete first.outline;
  result.burnt=+share.toFixed(3);
- if(white>255&&whiteRoad(result)>photoLimits.burnt){result.good=false;result.glare=true}
+ if(white>255){
+  const road=whiteRoad(result);
+  if(road>photoLimits.burnt){result.good=false;result.glare=true}
+  // Thin sand at the rim burns out as white as the thick sand and then counts in
+  // full. Real photos of four patches made 2 to 4 times brighter read 0 to 2%
+  // wide, more as more of the road is white, so the middle of that is taken off.
+  const wide=1-clamp(.09*(road-.03),0,.013);result.road=+road.toFixed(3);
+  if(wide<1){
+   const [x,y]=result.center,near=v=>+(v*wide).toFixed(1);
+   result.axes=result.axes.map(pair=>pair.map(p=>[x+(p[0]-x)*wide,y+(p[1]-y)*wide]));
+   result.base*=wide;if(result.ring)result.ring=result.ring.map(near)
+  }
+ }
  if(result.base<75||result.base>N/2-23)result.good=false;
  result.axes.flat().forEach((p,i)=>{
   if(Math.min(...p,N-p[0],N-p[1])<18&&!result.weak.includes(i))result.weak.push(i)
