@@ -58,7 +58,7 @@ function connectionLabel(){
 // Install the offline copy without being asked. A new version waits until the
 // start screen is showing, so an update never interrupts a test.
 let updateReady=null;
-function updateIdle(){return !!m?.welcome&&!busy&&!captureSession&&!$('modal').open&&!$('outcome').open}
+function updateIdle(){return !!m?.welcome&&!busy&&!captureSession&&!phoneOpen&&!$('modal').open&&!$('outcome').open}
 function applyUpdate(){
  if(!updateReady||!updateIdle())return;
  const w=updateReady;updateReady=null;

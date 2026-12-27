@@ -12,7 +12,7 @@ function burstSample(scan) {
   reason:!scan.frame.valid?scan.frame.issue:!scan.good?(scan.cut?'cut':scan.glare?'bright':'shape'):!ok?'edge':'ok',
   weak:scan.weak, ...(scan.over?.length?{over:scan.over}:{}), residual:scan.frame.residual, ...(scan.burnt?{burnt:scan.burnt}:{}),
   // What the camera saw, kept with the test to explain a reading later.
-  ...(scan.road!==undefined?{road:scan.road}:{}), ...(scan.frame.tube?{tube:scan.frame.tube,view:+scan.frame.view.toFixed(1),height:Math.round(scan.frame.distance),fit:+scan.frame.rms.toFixed(3)}:{}), ...(scan.frame.sandy?{sandy:scan.frame.sandy}:{}),
+  ...(scan.road!==undefined?{road:scan.road}:{}), ...(scan.frame.tube?{tube:scan.frame.tube,view:+scan.frame.view.toFixed(1),height:Math.round(scan.frame.distance),fit:+scan.frame.rms.toFixed(3)}:{}), ...(scan.frame.sandy?{sandy:scan.frame.sandy}:{}), ...(scan.frame.lens?{lens:scan.frame.lens}:{}),
   ...(ok&&scan.ring?{ring:scan.ring}:{}) };
 }
 // How far two outlines are apart in size and shape, as a share of the size,
@@ -25,6 +25,41 @@ function ringGap(a,b){
   best=Math.min(best,Math.sqrt(sum/n)/mean)
  }
  return best
+}
+// How wide this phone's camera sees, 1 for a 26 mm lens, from its own saved
+// tests. Photos and live video are kept apart, because they can differ. Every
+// test counts once, so one wrong early reading changes nothing. Sand on the rim
+// looks like a wider view (a lower figure), so a value above the middle is taken.
+// Null until four tests agree well enough.
+function learntLens(tests,still){
+ const seen=[];
+ for(const t of tests){
+  const own=(t.rows||[]).filter(r=>r&&r.lens>0&&!!r.still===still&&r.ds).map(r=>r.lens);
+  if(own.length)seen.push(med(own));if(seen.length===15)break
+ }
+ if(seen.length<4)return null;
+ seen.sort((a,b)=>a-b);
+ const at=q=>seen[Math.round(q*(seen.length-1))],value=at(.6);
+ if(at(.8)-at(.4)>.1)return null;
+ return Math.abs(value-1)<.04?1:clamp(value,.88,1.4)
+}
+// The view a photo states for itself: its focal length as on 35 mm film, over
+// 26. Null when it is not there. Works for JPEG and for HEIC, where the same
+// block of data sits somewhere inside the file.
+const usualLens=lens=>lens>=.88&&lens<=1.2;
+function photoLens(buf){
+ const v=new DataView(buf),bytes=new Uint8Array(buf);
+ for(let p=bytes.indexOf(0x45);p>=0&&p+14<bytes.length;p=bytes.indexOf(0x45,p+1)){
+  if(v.getUint32(p)!==0x45786966||v.getUint16(p+4)!==0)continue;
+  try{
+   const off=p+6,order=v.getUint16(off);if(order!==0x4949&&order!==0x4d4d)continue;
+   const le=order===0x4949,u=i=>v.getUint16(off+i,le),d=i=>v.getUint32(off+i,le);
+   const find=(pos,key)=>{for(let i=0;i<Math.min(u(pos),512);i++){const x=pos+2+12*i;if(u(x)===key)return x+8}throw Error()};
+   const lens=u(find(d(find(d(4),0x8769)),0xa405))/26;
+   if(lens>0)return lens
+  }catch{}
+ }
+ return null
 }
 function compareBurst(rows,volume) {
  const fail=reason=>({ok:false,reason});

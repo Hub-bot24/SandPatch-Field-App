@@ -25,6 +25,7 @@ const reasons={
  offCentre:['Spreader near the edge','Keep the spreader near the middle of the photo.'],
  noTube:['Tube not clear','The top of the tube could not be seen. Hold the phone above the spreader and look straight down the tube.'],
  tubeAngle:['Tube not clear','The top of the tube could not be read. Hold the phone above the spreader and look straight down the tube.'],
+ zoom:['Size check failed','The base and the top of the tube do not fit together. Set the camera to 1x, wipe any sand off the base and retake.'],
  outline:['Base not clear','The edge of the spreader\'s base could not be read. Wipe any sand off the base and retake.'],
  bright:['Sand too bright','Nearly all of the sand is burnt out to plain white in the photo, so its edge cannot be trusted. Retake with the phone a little lower, so the sand fills more of the picture and the camera darkens it.'],
  cut:['Patch runs out of the photo','Lift the phone higher, so that all of the sand is in the photo with road showing around it, and retake.'],
