@@ -15,7 +15,7 @@ const now=()=>{let d=new Date();return new Date(d.getTime()-d.getTimezoneOffset(
 const format=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—', cp=o=>JSON.parse(JSON.stringify(o)), show=p=>[(p[0]-view.x)*view.k+cw/2,(p[1]-view.y)*view.k+ch/2],source=p=>[clamp((p[0]-cw/2)/view.k+view.x,0,img.width),clamp((p[1]-ch/2)/view.k+view.y,0,img.height)];
 // Shown on the retake screen and kept with every photo, so a report from site
 // says which version it came from. Change it with every version put online.
-const APP_VERSION='27 Dec, 2';
+const APP_VERSION='27 Dec, 3';
 const persist=(k,v)=>{try{localStorage.setItem('trial:'+k,v)}catch{}},pref=k=>{try{return localStorage.getItem('trial:'+k)||''}catch{return ''}};
 function newState(name,sample){return {name,sample,vol:50,mm:100,manual:[null,null,null,null],tag:null,scale:null,ready:false,gps:null,position:'',lanes:2,centreLane:false,left:false,right:false,mixed:false,weak:[],axes:[],checked:false,mode:'auto',auto:false}}
 function snapshot(){historyStack.push(cp(m));if(historyStack.length>30)historyStack.shift();dirty=true;m.checked=false}
@@ -113,7 +113,7 @@ let rulerNext=false;
 function rulerTest(){
  if(busy)return toast('Wait for the current scan to finish.');
  if(!routeCanStart())return;
- replace(()=>{rulerNext=true;$('camera').click()})
+ replace(()=>{rulerNext=true;openPhone()})
 }
 on('edit',()=>typeDiameters());
 // Checking a saved photo result: its own numbers stay out of the boxes, so the
@@ -136,7 +136,7 @@ function run(mode='auto',series=null){
  let f= Math.min(1,1440/Math.max(img.width,img.height)),a=document.createElement('canvas');a.width=Math.round(f*img.width);a.height=Math.round(f*img.height);
  if(series){a.width=series.w;a.height=series.h;m.burst=series.audit;m.vol=m.synthetic?50:m.vol;m.name=m.synthetic?'Three-shot simulation':'Three-shot capture'}
  let g=a.getContext('2d');if(!series)g.drawImage(img,0,0,a.width,a.height);
- let res=series?series.scan:measurePhoto(g.getImageData(0,0,a.width,a.height).data,a.width,a.height,mode,false,m.tool);
+ let res=series?series.scan:measurePhoto(g.getImageData(0,0,a.width,a.height).data,a.width,a.height,mode,false,{...m.tool,lens:usualLens(m.stated)?m.stated:null,strict:usualLens(m.stated)?0:1});
  const convert=p=>[p[0]*img.width/a.width,p[1]*img.height/a.height];
  m.frame=res.frame;m.altered=false;m.frame.points=res.frame.points.map(convert);
  if(m.frame.valid){
@@ -176,7 +176,7 @@ function acceptFile(photo,sourceType,saved,series=null){
  im.onload=async()=>{
  try{
  if(seq!==loadSeq)return;
- let gps=saved?null:gpsFromJPEG((await photoRead(photo)).slice(0,1024*1024));
+ const bytes=saved?null:await photoRead(photo),gps=saved?null:gpsFromJPEG(bytes.slice(0,1024*1024));
  let last=m;$('work').classList.remove('starting');
  img=im;blob=photo;
  setBackdrop(im);lift=false;$('light').classList.remove('lit');historyStack=[];active=0;hidden=false;stopScale();recordId=saved?.id||null;dirty=sourceType==='draft'||!saved&&sourceType!=='sample';
@@ -189,6 +189,8 @@ function acceptFile(photo,sourceType,saved,series=null){
  roadMemory=null;openTime=null;
  m=newState(sourceType==='sample'?'IMG_6973.jpeg':photo.name||'Camera photo',sourceType==='sample');
  m.gps=gps||null;
+ // The view the photo states for itself, for this look and any rescan.
+ if(!series&&sourceType!=='sample'){const lens=photoLens(bytes);if(lens)m.stated=lens}
  m.synthetic=sourceType==='simulation';
  if(m.synthetic){m.sample=true;m.name='Lighting test';m.spacingChecked=true}
  if(last&&!m.sample){
@@ -226,7 +228,9 @@ function acceptFile(photo,sourceType,saved,series=null){
 function replace(fn){if(dirty&&!m.sample)confirmM('Replace unsaved test?','The current changes will be lost.','Replace',()=>{draftClear();fn()});else fn()}
 function example(){fetch('field.jpg').then(r=>r.blob()).then(b=>acceptFile(b,'sample')).catch(()=>toast('Example unavailable. Import a photograph.'))}
 on('sample',()=>replace(example));on('import',()=>$('file').click());
-for(let id of ['file','camera'])$(id).onchange=()=>{let f=$(id).files[0];$(id).value='';if(f)replace(()=>acceptFile(f,id))};
+for(let id of ['file','camera'])$(id).onchange=()=>{phoneOpen=false;let f=$(id).files[0];$(id).value='';if(!f)return;
+ // The camera button asked about an unsaved test before it opened the camera.
+ if(id==='camera'&&!rulerNext)phoneShot(f);else replace(()=>acceptFile(f,id))};
 fields.forEach(k=>$(k).oninput=()=>{dirty=true;m.checked=false;stationUpdate();update();placeKeep()});
 // The road typed in for tests outside a run comes back if iOS closes the app
 // that day. A run keeps its own road.

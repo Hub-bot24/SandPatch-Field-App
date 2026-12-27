@@ -15,7 +15,7 @@
 //     light. In the stored photo values, blur moves a half-way edge towards
 //     the dark side, which makes the base read small and the sand read big.
 const spreaderDefaults={pad:75.1,disc:75.1,base:8.4,height:74,tube:34.2};
-const spreaderLimits={view:10,aim:6,rms:.16,half:.09,loose:.12,rim:.9,refit:.12,metal:225,support:.45,gap:130,minRadius:45,hole:.86,sandy:.04,sandyOnly:.07,rough:.07,clear:.45,tubeSeen:.28,lens:.601};
+const spreaderLimits={view:10,aim:6,rms:.16,half:.09,loose:.12,rim:.9,refit:.12,metal:225,support:.45,gap:130,minRadius:45,hole:.86,sandy:.04,sandyOnly:.07,slight:.025,tubeLow:.962,rough:.07,clear:.47,tubeSeen:.28,lens:.601};
 const LINEAR=(()=>{const t=new Float32Array(256);for(let i=0;i<256;i++)t[i]=255*Math.pow(i/255,2.2);return t})();
 function linearGray(data,w,h){
  const g=new Float32Array(w*h);
@@ -368,7 +368,7 @@ function facing(P,ray,rise){
  return ray.map((v,i)=>(t*v-P[i])/rise)
 }
 function spreaderPose(steps,rim,e,w,h,dims,rays,shade=null,lens=null){
- const f=spreaderLimits.lens*Math.hypot(w,h),ox=w/2,oy=h/2;
+ const f=spreaderLimits.lens*(dims.lens||1)*Math.hypot(w,h),ox=w/2,oy=h/2;
  const rTop=(dims.disc||dims.pad)/2,rPad=dims.pad/2,base=dims.base,rise=dims.height;
  const rayOf=(x,y)=>[(x-ox)/f,(y-oy)/f,1],rimRay=rayOf(rim.x,rim.y);
  // Distance outside the nearest of: the top of the disc, the pad on the
@@ -465,7 +465,7 @@ function spreaderFrame(data,w,h,dims){
   // In hard shadow the shaded half of the ring is faint, so half a ring will do.
   // Read twice, as taken and with each part of the metal brought up by itself;
   // the ring seen in more directions counts.
-  const height=spreaderLimits.lens*Math.hypot(w,h)*(dims.disc||dims.pad)/2/e.major,ringSize=dims.tube/(dims.disc||dims.pad)*height/Math.max(60,height-dims.height);
+  const height=spreaderLimits.lens*(dims.lens||1)*Math.hypot(w,h)*(dims.disc||dims.pad)/2/e.major,ringSize=dims.tube/(dims.disc||dims.pad)*height/Math.max(60,height-dims.height);
   const same=rims.find(o=>Math.hypot(o.e.cx-e.cx,o.e.cy-e.cy)<1.5&&Math.abs(o.e.major-e.major)<2);
   let rim=same?.rim;
   if(!same){
@@ -526,20 +526,36 @@ function spreaderFrame(data,w,h,dims){
  // Sand on the rim makes the base look small. The top of the tube shows it and
  // then gives the phone's height instead, which sets the scale. A camera with a
  // wider view than the usual 26 mm lens moves this figure up too, by about .04 at
- // 24 mm, and leaves the base's outline clean. So a small difference counts only
- // when the outline is rough as well; no such lens explains a large one.
+ // 24 mm, and leaves the base's outline clean. `dims.lens` is the view of this
+ // phone, learnt from its own saved tests (see learntLens); it is taken into
+ // account above, so then a small difference is sand. Before it is known, a small
+ // one with a clean outline can be either, and the scale is set half-way: that
+ // is within about 2.5% whichever it was. Clean bases read .973 to 1.018. Glare
+ // or pale sand around the rim can give less: the scale is then left alone, or
+ // refused far below when the view is known.
  {
-  const D=pose.distance,q=Math.hypot(rim.x-w/2,rim.y-h/2)/pose.f;
+  const D=pose.distance,q=Math.hypot(rim.x-w/2,rim.y-h/2)/pose.f,L=spreaderLimits;
   // A lens draws a ring bigger away from the middle of the picture: 5% at 15 degrees.
   const tube=tubeSize(raw,w,h,rim,pose.f*dims.tube/2/(D-dims.height)*(1+q*q)**.75);
   info.tube=[+tube.size.toFixed(3),+tube.score.toFixed(2)];
   // Where glare hides the base, the tube can pass for it and the patch then
   // reads half as wide again. It has no tube of its own standing on it.
-  if(tube.score<spreaderLimits.tubeSeen)return fail('angle',{points:[point],...info,rim:null});
-  if(tube.size-1>(pose.rms>spreaderLimits.rough?spreaderLimits.sandy:spreaderLimits.sandyOnly)){
-   const k=(dims.height+(D-dims.height)/tube.size)/D,P=pose.P.map(v=>v*k),n=facing(P,[(rim.x-w/2)/pose.f,(rim.y-h/2)/pose.f,1],dims.height);
-   if(tube.size-1>spreaderLimits.sandyOnly&&(tube.score<spreaderLimits.clear||tube.size>1.12||!n))return fail('outline',{points:[point],...info});
-   if(n&&tube.score>=spreaderLimits.clear){pose.P=P;pose.n=n;info.distance=D*k;info.sandy=+(1/k).toFixed(3)}
+  if(tube.score<L.tubeSeen)return fail('angle',{points:[point],...info,rim:null});
+  // The view this picture would have if there is no sand on the rim.
+  const over=tube.size-1,view=dims.height*tube.size/(dims.height+D*over);
+  if(tube.score>=L.clear&&view>.5&&view<2)info.lens=+(view*(dims.lens||1)).toFixed(3);
+  // A photo that does not state its lens may be zoomed, which looks like sand on
+  // the rim or the other way round. So nothing is corrected, and a figure that
+  // does not fit the plain 1x view gives no reading.
+  if(dims.strict&&(over>.03||over<-.03))return fail('zoom',{points:[point],...info});
+  if(dims.lens&&tube.size<L.tubeLow)return fail('outline',{points:[point],...info});
+  const rough=over>L.sandyOnly||over>L.sandy&&pose.rms>L.rough;
+  const part=dims.strict?0:dims.lens?clamp((over-L.slight)/.015,0,1):rough?1:clamp((over-L.slight)/.01,0,.5);
+  if(part){
+   const k=1+part*((dims.height+(D-dims.height)/tube.size)/D-1),P=pose.P.map(v=>v*k),n=facing(P,[(rim.x-w/2)/pose.f,(rim.y-h/2)/pose.f,1],dims.height);
+   // A faint ring can be the wrong one, so it neither corrects nor passes.
+   if(tube.score<L.clear||over>L.sandyOnly&&(tube.size>1.12||!n))return fail('outline',{points:[point],...info});
+   if(n){pose.P=P;pose.n=n;info.distance=D*k;info.sandy=+(1/k).toFixed(3)}
   }
  }
  // Flat axes on the sand, lined up with the photo.

@@ -42,7 +42,7 @@ function spreaderFeedback(row){
  const photo=spreaderMean(row.m),v=values(row.m);
  $('outRuler').hidden=!photo||!!v.hand;
  if(!photo)return;
- $('outMessage').textContent=$('outMessage').textContent.replace(/\.$/,'')+'. '+(v.hand?spreaderGap(photo,v.mean):'Spreader reading, not yet proven'+(trimNote()?', '+trimNote():'')+'.');
+ $('outMessage').textContent=$('outMessage').textContent.replace(/\.$/,'')+'. '+(v.hand?spreaderGap(photo,v.mean):(row.m.burst?.mode==='Live check'?'Read from live video, not from a photo: check it with a ruler. ':'')+'Spreader reading, not yet proven'+(trimNote()?', '+trimNote():'')+'.');
  $('outRuler').onclick=()=>{outcome.close();typeDiameters(true,true)}
 }
 // Diameter ends run clockwise from the right side of the photo.
@@ -63,7 +63,7 @@ function retakeFeedback(){
  const reason=failureReason(m);
  displayOutcome('retry','Retake',reason,'Retake now',()=>{
  pendingPosition=m.position;
- launchScanner(false)
+ startShot()
  });
  $('outGPS').textContent='No depth recorded · Version '+APP_VERSION;
  if(++failedShots>=2){
