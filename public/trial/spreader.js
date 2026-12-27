@@ -15,7 +15,7 @@
 //     light. In the stored photo values, blur moves a half-way edge towards
 //     the dark side, which makes the base read small and the sand read big.
 const spreaderDefaults={pad:75.1,disc:75.1,base:8.4,height:74,tube:34.2};
-const spreaderLimits={view:10,aim:6,rms:.16,half:.09,loose:.12,rim:.9,refit:.12,metal:225,support:.45,gap:130,minRadius:45,lens:.601};
+const spreaderLimits={view:10,aim:6,rms:.16,half:.09,loose:.12,rim:.9,refit:.12,metal:225,support:.45,gap:130,minRadius:45,hole:.86,sandy:.04,sandyOnly:.07,rough:.07,clear:.45,tubeSeen:.28,lens:.601};
 const LINEAR=(()=>{const t=new Float32Array(256);for(let i=0;i<256;i++)t[i]=255*Math.pow(i/255,2.2);return t})();
 function linearGray(data,w,h){
  const g=new Float32Array(w*h);
@@ -318,6 +318,29 @@ function tubeTop(lin,w,h,e,need=22,even=false,size=0){
  if(f&&Math.hypot(f.cx-cx,f.cy-cy)<4&&f.minor/f.major>.85){cx=f.cx;cy=f.cy}
  return {x:x0+cx,y:y0+cy,radius:r1,support:bins.size/36}
 }
+// Size of the tube's top ring against the size the base says it should have, 1
+// when they agree. Sand on the rim of the base makes the base look small and
+// the whole patch read big, but it cannot lie on the top of the tube. The outer
+// edge and the hole are looked for together, in every direction, whatever is
+// brighter. `R` is the radius to expect, in pixels.
+function tubeSize(lin,w,h,rim,R){
+ const at=sampler(lin,w,h),score=(x,y,r,n)=>{
+  let sum=0;
+  for(let j=0;j<n;j++){
+   const t=j*2*Math.PI/n,ux=Math.cos(t),uy=Math.sin(t);
+   const step=q=>{const v=d=>at(x+ux*(q+d*R/85),y+uy*(q+d*R/85)),a=v(-1.2)+v(-2.4),b=v(1.2)+v(2.4),s=(b-a)/(2+a+b);return s===s?s:0};
+   sum+=Math.min(.35,Math.abs(step(r)))+Math.min(.35,Math.max(0,step(r*spreaderLimits.hole)))
+  }
+  return sum/n
+ };
+ let best=[-1];const u=R/85;
+ for(let k=.86;k<=1.2;k+=.01)for(let y=-6;y<=6;y+=2)for(let x=-6;x<=6;x+=2){const s=score(rim.x+x*u,rim.y+y*u,R*k,60);if(s>best[0])best=[s,k,x,y]}
+ for(const [dk,d] of [[.004,1],[.0015,.5]]){
+  const [,k,x,y]=best;best=[-1];
+  for(let i=-3;i<=3;i++)for(let b=-2;b<=2;b++)for(let a=-2;a<=2;a++){const s=score(rim.x+(x+a*d)*u,rim.y+(y+b*d)*u,R*(k+i*dk),120);if(s>best[0])best=[s,k+i*dk,x+a*d,y+b*d]}
+ }
+ return {size:best[1],score:best[0]}
+}
 // In sun the tube throws a dark band across the sand, pointing away from the
 // sun. Returns its direction in radians, or null when there is none.
 function shadowSide(at,e){
@@ -472,7 +495,7 @@ function spreaderFrame(data,w,h,dims){
   if(pose.view>spreaderLimits.view){if(pose.rms<spreaderLimits.loose&&pose.gap<=60)leaning.push(e);note('angle',info);continue}
   // A poor fit on a leaning view is put down to the lean first.
   if(pose.rms>spreaderLimits.rms||pose.support<spreaderLimits.support||pose.gap>(pose.shaded?230:spreaderLimits.gap)){note(pose.view>spreaderLimits.aim?'angle':'outline',info);continue}
-  if(!best||e.major>best.e.major)best={e,pose,info,point}
+  if(!best||e.major>best.e.major)best={e,pose,info,point,rim}
  }
  };
  // With a hard shadow the base is looked for in the evened-out copy first,
@@ -499,7 +522,26 @@ function spreaderFrame(data,w,h,dims){
  // its shadow can pass for the base and give a size half as wide again.
  if(best&&best.pose.rms>spreaderLimits.loose&&best.pose.gap>60)return fail('outline',{points:[best.point],...best.info});
  if(!best)return worst?worst.out:fail('noSpreader');
- const {pose,info,point}=best;
+ const {pose,info,point,rim}=best;
+ // Sand on the rim makes the base look small. The top of the tube shows it and
+ // then gives the phone's height instead, which sets the scale. A camera with a
+ // wider view than the usual 26 mm lens moves this figure up too, by about .04 at
+ // 24 mm, and leaves the base's outline clean. So a small difference counts only
+ // when the outline is rough as well; no such lens explains a large one.
+ {
+  const D=pose.distance,q=Math.hypot(rim.x-w/2,rim.y-h/2)/pose.f;
+  // A lens draws a ring bigger away from the middle of the picture: 5% at 15 degrees.
+  const tube=tubeSize(raw,w,h,rim,pose.f*dims.tube/2/(D-dims.height)*(1+q*q)**.75);
+  info.tube=[+tube.size.toFixed(3),+tube.score.toFixed(2)];
+  // Where glare hides the base, the tube can pass for it and the patch then
+  // reads half as wide again. It has no tube of its own standing on it.
+  if(tube.score<spreaderLimits.tubeSeen)return fail('angle',{points:[point],...info,rim:null});
+  if(tube.size-1>(pose.rms>spreaderLimits.rough?spreaderLimits.sandy:spreaderLimits.sandyOnly)){
+   const k=(dims.height+(D-dims.height)/tube.size)/D,P=pose.P.map(v=>v*k),n=facing(P,[(rim.x-w/2)/pose.f,(rim.y-h/2)/pose.f,1],dims.height);
+   if(tube.size-1>spreaderLimits.sandyOnly&&(tube.score<spreaderLimits.clear||tube.size>1.12||!n))return fail('outline',{points:[point],...info});
+   if(n&&tube.score>=spreaderLimits.clear){pose.P=P;pose.n=n;info.distance=D*k;info.sandy=+(1/k).toFixed(3)}
+  }
+ }
  // Flat axes on the sand, lined up with the photo.
  const {P,n,f}=pose,ox=w/2,oy=h/2,k=dot([1,0,0],n);
  let e1=[1-k*n[0],-k*n[1],-k*n[2]];e1=e1.map(v=>v/norm(e1));

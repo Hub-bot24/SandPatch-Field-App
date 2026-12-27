@@ -11,6 +11,8 @@ function burstSample(scan) {
  return { ds:ok?ds:null, compact:!!scan.frame.compact, mixed:scan.mixed,
   reason:!scan.frame.valid?scan.frame.issue:!scan.good?(scan.cut?'cut':scan.glare?'bright':'shape'):!ok?'edge':'ok',
   weak:scan.weak, ...(scan.over?.length?{over:scan.over}:{}), residual:scan.frame.residual, ...(scan.burnt?{burnt:scan.burnt}:{}),
+  // What the camera saw, kept with the test to explain a reading later.
+  ...(scan.road!==undefined?{road:scan.road}:{}), ...(scan.frame.tube?{tube:scan.frame.tube,view:+scan.frame.view.toFixed(1),height:Math.round(scan.frame.distance),fit:+scan.frame.rms.toFixed(3)}:{}), ...(scan.frame.sandy?{sandy:scan.frame.sandy}:{}),
   ...(ok&&scan.ring?{ring:scan.ring}:{}) };
 }
 // How far two outlines are apart in size and shape, as a share of the size,
