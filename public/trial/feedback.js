@@ -2,7 +2,7 @@
 const outcome=$('outcome');
 function displayOutcome(kind,title,message,action,fn){
  $('outRuler').textContent='Add my 4 ruler readings';
- $('outMap').hidden=$('outOdd').hidden=$('outRuler').hidden=$('outTurn').hidden=$('outStep').hidden=$('outLayout').hidden=$('outMore').hidden=true;
+ $('outMap').hidden=$('outOdd').hidden=$('outRuler').hidden=$('outTurn').hidden=$('outStep').hidden=$('outLayout').hidden=$('outMore').hidden=$('outCircle').hidden=true;
  outcome.className=kind;
  $('outTitle').textContent=title;
  $('outMessage').textContent=message;
@@ -25,7 +25,9 @@ function gpsLabel(state){
 let outBack=false;
 function nextPhoto(where=''){
  $('outPrimary').innerHTML=(typeof icon==='function'?icon('camera'):'')+'<span>Next patch photo'+(where?' <small>'+esc(where)+'</small>':'')+'</span>';
- $('outPrimary').onclick=nextStep
+ $('outPrimary').onclick=nextStep;
+ $('outCircle').hidden=typeof circleCan!=='function'||!circleCan();
+ $('outCircle').onclick=()=>{outcome.close();outBack=true;openCircle()}
 }
 function nextStep(){outcome.close();outBack=true;openScanner()}
 $('camera').addEventListener?.('cancel',()=>{if(outBack&&recordId&&!busy&&!captureSession&&!outcome.open)outcome.showModal();outBack=false});
@@ -50,7 +52,7 @@ function savedFeedback(row,odd=''){
 // same test, which keeps both and uses the ruler for the depth.
 function spreaderText(row){
  const photo=spreaderMean(row.m),v=values(row.m);
- return !photo?'':v.hand?spreaderGap(photo,v.mean):(row.m.burst?.mode==='Live check'?'Read from live video, not from a photo: check it with a ruler. ':'')+'From the photo, not yet proven.'
+ return !photo?'':v.hand?spreaderGap(photo,v.mean):(row.m.burst?.mode==='Live check'?'Read from live video, not from a photo: check it with a ruler. ':row.m.burst?.mode==='Circle camera'?'Taken with the circle camera: check it with a ruler. ':'')+'From the photo, not yet proven.'
 }
 function spreaderFeedback(row){
  const photo=spreaderMean(row.m),v=values(row.m);
