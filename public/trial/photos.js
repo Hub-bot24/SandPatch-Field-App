@@ -68,11 +68,14 @@ async function storeSwap(r,mine){
 async function storeRow(action,row,mine){
  const bytes=await photoRead(row.blob);
  return photoWrite(row,async r=>{
-  try{await (action==='swap'?storeSwap(r,mine):storeData(action,r))}
+  // A second try of a swap still gives way to a change saved in between.
+  const own=now=>mine(now)||now?.time===row.time&&JSON.stringify(now.m)===JSON.stringify(row.m);
+  try{await (action==='swap'?storeSwap(r,own):storeData(action,r))}
   // An earlier try may have got there after all. Never write over another test.
   catch(e){if(e?.name!=='ConstraintError'||!sameSaved(await storeData('get',row.id),row))throw e}
-  action='put';
+  if(action!=='swap')action='put';
   const copy=await storeData('get',row.id);
+  if(action==='swap'&&!own(copy))throw Object.assign(Error('Changed'),{told:true});
   if(!copy||copy.time!==row.time||!sameSaved(copy,row)||!await samePhoto(copy.blob,bytes))throw Error('Read-back failed');
   return copy
  })
@@ -156,6 +159,7 @@ async function keptRetry(){
  keptRunning=true;let done=0,last=null;
  try{
   for(const [id,kept] of [...keptRows]){
+   if(keptRows.get(id)!==kept)continue;
    const {row,edit,note}=kept;last=kept;
    const was=JSON.stringify(row.m),copy=await keptStore(row,edit);
    // Changed while it was being written, such as a late GPS fix: once more.
@@ -177,7 +181,7 @@ async function keptRetry(){
 async function keptRecover(){
  const list=keptList().filter(x=>!keptRows.has(x.id));if(!list.length)return;
  let back=0,later=false,drafts=[];
- try{const tx=await storeTx('drafts','readonly');drafts=await new Promise((ok,bad)=>{const tab=tx.objectStore('drafts'),r=['current',draftKept].map(k=>tab.get(k));tx.oncomplete=()=>ok(r.map(x=>x.result).filter(Boolean));tx.onabort=tx.onerror=()=>bad(tx.error)})}catch{}
+ try{await draftHeld;drafts=(await draftList()).map(x=>x.draft)}catch{}
  for(const x of list){
   // Another window may be in the middle of saving it.
   if(Date.now()-x.time<20000){later=true;continue}
@@ -185,13 +189,13 @@ async function keptRecover(){
    if(!x.id||!x.fields||!x.m?.axes){keptDrop(x.id);continue}
    const old=await storeData('get',x.id),at=x.m.burst?.capturedAt;
    if(old&&(old.time>=x.time||at&&old.m.burst?.capturedAt===at&&!x.edit)){keptDrop(x.id);continue}
-   const draft=drafts.find(d=>photoSize(d)&&at&&d.m?.burst?.capturedAt===at),rows=x.m.burst?.rows||[],preview=rows[x.m.burst?.pick||0]?.preview;
+   const draft=drafts.find(d=>photoSize(d)&&at&&d.m?.burst?.capturedAt===at&&d.m.burst.arrived===x.m.burst.arrived),rows=x.m.burst?.rows||[],preview=rows[x.m.burst?.pick||0]?.preview;
    const full=draft&&photoOpen(draft).blob||x.edit&&old?.blob,photo=full||photoFromURL(preview)||keptBlank();
    for(const r of rows)if(!r.preview)r.preview=preview||keptBlank.url;
    const row={id:x.id,time:x.time,blob:photo,original:cp(x.m),m:x.m,fields:full?x.fields:{...x.fields,notes:[x.fields.notes,keptWords].filter(Boolean).join(' ')}};
    try{await keptStore(row,x.edit);keptDrop(x.id)}catch(e){await keptHold(row,x.edit,e)}
    records=[row,...records.filter(r=>r.id!==row.id)].sort((a,b)=>b.time-a.time);back++;
-   if(draft&&full){draftWrite(null).catch(()=>{});if(keptDraft?.m?.burst?.capturedAt===at)await draftRelease(false).catch(()=>{})}
+   if(draft&&full){draftsBack.add(draft.at);await draftSettle().catch(()=>{})}
   }catch(e){console.error('Bring back',e)}
  }
  if(later)setTimeout(keptRecover,21000);

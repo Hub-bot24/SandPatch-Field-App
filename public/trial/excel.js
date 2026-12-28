@@ -22,53 +22,102 @@ function zipParts(parts){
  }
  return new Blob([...chunks,...dir,new Uint8Array([80,75,5,6,0,0,0,0,...u16(entries.length),...u16(entries.length),...u32(dirSize),...u32(size),0,0])],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
 }
+// Columns: heading, field, width, number format. Those before the bar print; the
+// rest stay on the sheet, to the right.
+const bookNumber={depth:'0.00',one:'0.0',whole:'0',plain:'General',place:'0.000000',date:'dd/mm/yyyy',time:'hh:mm'};
+function bookSheets(rows,skips){
+ const has=k=>rows.some(r=>r[k]!=null&&r[k]!==''),when=(list,ok)=>ok?list:[];
+ const place=[['Road','road',24],['Stop','stop_no',8,'whole'],['Chainage (m)','chain',12,'plain'],['Direction','direction',11],['Position','position',22]].filter(c=>c[1]==='road'||c[1]==='position'||has(c[1])||c[1]==='chain'&&!has('stop_no'));
+ const job=[['Project','project',25],['Lot','lot',14],['Tested by','tester',18],['Existing surface','surface',22]];
+ const gps=[['Latitude','lat',13,'place'],['Longitude','lon',13,'place'],['GPS ± (m)','accuracy_m',10,'whole']];
+ const photo=when([['Photo file','photoFile',60]],has('photoFile')),day=[['Date','date',12,'date'],['Time','clock',8,'time']];
+ return {
+  'Test results':[['No.','no',6,'whole'],...place,...when([['Existing stone (mm)','existing_stone_mm',11,'whole']],has('existing_stone_mm')),...[1,2,3,4].map(i=>['D'+i+' (mm)','D'+i+'_mm',9,'one']),['Mean Ø (mm)','mean_mm',10,'one'],['Texture depth (mm)','MTD_mm',11,'depth'],['How measured','status',22],...when([['Please check','check',46]],has('check')),...day,null,
+   ...when([['Across the lane','lane_check',46]],has('lane_check')),...when([['Surface for seal design','existing_surface',22],['Texture, 0.1 mm','texture_1dp_mm',11,'one']],has('existing_surface')),['Volume (mL)','volume_mL',10,'plain'],...job,['Offset (m)','offset',10,'plain'],...gps,['Spreader','spreader',20],['Spreader No.','marking',14],['Lighting','lighting',16],['Notes','notes',46],...when([['Chainage source','chain_source',18]],has('chain_source')),...photo,['Test ID','id',52]],
+  'Equipment':[['Tests','tests',14],['Spreader','spreader',22],['Spreader No.','marking',14],['Revision','revision',10,'whole'],['Measured on','measured_on',14],['Dimensions','dimensions_status',20],['Volume (mL)','device_volume_mL',10,'plain'],['Tube Ø (mm)','cylinder_OD_mm',10,'one'],['Tube height (mm)','height_above_disc_mm',11,'one'],['Disc Ø (mm)','disc_OD_mm',10,'one'],['Pad Ø (mm)','pad_OD_mm',10,'one'],['Disc + pad (mm)','base_thickness_mm',11,'one'],['Rubber (mm)','rubber_thickness_mm',10,'one'],['Service notes','equipment_note',40],null,['Device ID','device_id',42]],
+  'Capture checks':[['No.','no',6,'whole'],['Capture','capture_mode',20],['How measured','status',22],['Scale','scale',22],...when([['Photo mean Ø (mm)','spreader_mean_mm',12,'one'],['Before correction (mm)','spreader_uncorrected_mm',12,'one'],['Correction','spreader_correction',11],['Mean Ø used (mm)','mean_mm',12,'one']],has('spreader_mean_mm')),['Series check','burst_status',14],['Axis spread (mm)','max_axis_range_mm',11,'one'],['Depth spread (mm)','depth_range_mm',11,'depth'],['Target error (mm)','frame_error_mm',11,'depth'],['Typed axes','manual_axes',12],null,['GPS source','gps_source',18],['GPS time','gps_time',28],['Photo','photo',60],['Test ID','id',52]],
+  'Retakes':[['No.','no',6,'whole'],...place,['Reason','reason',22],...day,['Notes','notes',46],null,...job,...gps,['Spreader','spreader',20],['Spreader No.','marking',14],...when([['Chainage source','chain_source',18]],has('chain_source')),...photo,['Test ID','id',52]],
+  ...(skips.length?{'Not tested':[['Road','road',24],['Stop','stop_no',8,'whole'],['Chainage (m)','chain',12,'plain'],['Direction','direction',11],['Position','position',24],['Reason','reason',50],['Project','project',24],['Lot','lot',14]]}:{})
+ }
+}
+// The first page: the job, then the texture for each road, direction and path.
+function bookSummary(rows,skips){
+ const tests=rows.filter(r=>r.status!=='Retake'&&Number(r.MTD_mm)>0),one=k=>[...new Set(tests.map(r=>String(r[k]??'').trim()).filter(Boolean))].join(', '),
+  heads=typeof listSettings==='function'?[...new Set(tests.map(r=>jobKey({fields:r})))].map(k=>listSettings().jobs?.[k]||{}):[],head=k=>[...new Set(heads.map(h=>h[k]).filter(Boolean))].join(', '),
+  days=[...new Set(tests.map(r=>String(r.date||'').slice(0,10)).filter(Boolean))].sort().map(d=>d.split('-').reverse().join('/')),stops=new Set(tests.map(r=>[r.road,r.project,r.lot,r.stop_no,r.chain].join('|'))).size;
+ const about=[['Customer',head('customer')],['Contract / job no.',head('job')],['Project',one('project')],['Road',one('road')],['Lot',one('lot')],['Date tested',days.length>2?days[0]+' to '+days.at(-1):days.join(', ')],['Tested by',one('tester')],['Existing surface',one('surface')],['Existing stone',one('existing_stone_mm')&&one('existing_stone_mm')+' mm'],['Proposed stone',head('proposed')&&head('proposed')+' mm'],['Sand volume',one('volume_mL')&&one('volume_mL')+' mL'],['Patches tested',tests.length+(stops>1?' at '+stops+' stops':'')]].filter(x=>x[1]);
+ const groups=new Map();
+ for(const r of tests){const k=[r.road||'No road name',r.direction||'',r.position||'No position'],id=JSON.stringify(k);if(!groups.has(id))groups.set(id,{k,d:[]});groups.get(id).d.push(+r.MTD_mm)}
+ const line=(k,d)=>[...k,d.length,d.reduce((a,b)=>a+b,0)/d.length,Math.min(...d),Math.max(...d)];
+ const photos=tests.filter(r=>/^Spreader|^Estimate/.test(r.status)).length,estimates=tests.filter(r=>/^Estimate/.test(r.status)).length,questions=tests.filter(r=>r.check).length,open=skips.filter(s=>s.open),left=skips.length-open.length;
+ const notes=[photos&&(photos===tests.length?'All':photos+' of '+tests.length)+' diameters were read from a photo, with the spreader as the scale. They are not yet proven against a ruler.',
+  estimates&&estimates+' of them '+(estimates===1?'is an estimate':'are estimates')+', with the range given under Please check.',questions&&questions+' test'+(questions===1?' has':'s have')+' a remark under Please check on the sheet Test results.',left>0&&left+' planned spot'+(left===1?' was':'s were')+' not tested. See the sheet Not tested.',
+  'Texture depth = 4,000 × volume (mL) ÷ (π × mean diameter²).'].filter(Boolean);
+ return {about,open,notes,lines:[...groups.values()].map(g=>line(g.k,g.d)),total:tests.length?line(['All tests','',''],tests.map(r=>+r.MTD_mm)):null}
+}
 function bookFor(rows,skips=[]){
  const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main',rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
- const xml=x=>String(x).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+ const xml=x=>String(x).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
  const col=i=>i>=26?col(Math.floor(i/26)-1)+col(i%26):String.fromCharCode(65+i);
- const sheets={
- 'Test results':[
- ['Test ID','id',23],['Road','road',24],['Chainage (m)','chain',16],['Position','position',23],['Depth (mm)','MTD_mm',16],['Mean Ø (mm)','mean_mm',17],...[1,2,3,4].map(i=>['D'+i+' (mm)','D'+i+'_mm',14]),['Volume (mL)','volume_mL',16],['Status','status',24],['Test date and time','date',24],['Spreader','spreader',23],['Spreader No.','marking',21],['Revision','revision',12],['Direction','direction',18],['Offset (m)','offset',14],['Latitude','lat',19],['Longitude','lon',19],['GPS ± (m)','accuracy_m',15],['Project','project',25],['Lot','lot',17],['Tester','tester',20],['Surface','surface',22],['Lighting','lighting',18],['Notes','notes',58]],
- 'Equipment':[['Test ID','id',23],['Spreader','spreader',24],['Spreader No.','marking',21],['Revision','revision',13],['Measured on','measured_on',17],['Dimensions','dimensions_status',25],['Volume (mL)','device_volume_mL',16],['Tube Ø (mm)','cylinder_OD_mm',17],['Tube height (mm)','height_above_disc_mm',21],['Disc Ø (mm)','disc_OD_mm',17],['Pad Ø (mm)','pad_OD_mm',17],['Disc + pad (mm)','base_thickness_mm',21],['Rubber (mm)','rubber_thickness_mm',17],['Service notes','equipment_note',62],['Device ID','device_id',42]],
- 'Capture checks':[['Test ID','id',23],['Capture','capture_mode',24],['Status','status',25],['Scale','scale',23],['Series check','burst_status',19],['Axis spread (mm)','max_axis_range_mm',22],['Depth spread (mm)','depth_range_mm',24],['Target error (mm)','frame_error_mm',23],['Manual axes','manual_axes',19],['GPS source','gps_source',22],['GPS timestamp','gps_time',31],['Photo','photo',30]],
- 'Retakes':[['Test ID','id',23],['Road','road',24],['Chainage (m)','chain',16],['Position','position',22],['Reason','reason',23],['Test date and time','date',24],['Spreader','spreader',23],['Spreader No.','marking',21],['Revision','revision',12],['Latitude','lat',19],['Longitude','lon',19],['Project','project',24],['Lot','lot',18],['Notes','notes',56]]};
- if(rows.some(r=>r.existing_surface)){
-  for(const name of ['Test results','Retakes'])sheets[name].splice(4,0,['Existing stone (mm)','existing_stone_mm',21],['Existing surface','existing_surface',24],...(name==='Retakes'?[]:[['Texture, 0.1 mm','texture_1dp_mm',18]]))
- }
- if(rows.some(r=>r.stop_no)){
-  for(const name of ['Test results','Retakes'])sheets[name].push(['Stop number','stop_no',16])
- }
- if(rows.some(r=>r.chain_source)){
-  for(const name of ['Test results','Retakes'])sheets[name].push(['Chainage source','chain_source',21]);
-  sheets.Retakes.push(['Direction','direction',16])
- }
- if(rows.some(r=>r.spreader_mean_mm))sheets['Capture checks'].splice(4,0,['Spreader photo mean Ø (mm)','spreader_mean_mm',28],['Before correction (mm)','spreader_uncorrected_mm',25],['Correction','spreader_correction',15],['Mean Ø used (mm)','mean_mm',19]);
- if(rows.some(r=>r.lane_check))sheets['Test results'].push(['Across the lane','lane_check',58]);
- if(rows.some(r=>r.check))sheets['Test results'].splice(sheets['Test results'].findIndex(c=>c[1]==='status')+1,0,['Please check','check',58]);
- if(rows.some(r=>r.photoFile)){
-  for(const name of ['Test results','Retakes'])sheets[name].push(['Photo file','photoFile',55]);
-  sheets['Capture checks'].at(-1)[2]=55
- }
- if(skips.length)sheets['Not tested']=[['Road','road',24],['Stop number','stop_no',16],['Chainage (m)','chain',16],['Position','position',26],['Reason','reason',26],['Direction','direction',16],['Project','project',24],['Lot','lot',18]];
- const names=Object.keys(sheets),files={};
- const rels=a=>'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+a.map(([type,path],i)=>'<Relationship Id="rId'+(i+1)+'" Type="'+rel+'/'+type+'" Target="'+path+'"/>').join('')+'</Relationships>';
- files['_rels/.rels']=rels([['officeDocument','xl/workbook.xml']]);
+ // Numbered in the order the photos were taken.
+ const spot=r=>String(r.position||'').split(' · ').filter((p,i)=>i||p!==r.direction).join(' · ');
+ skips=skips.map(s=>({...s,position:spot(s)}));
+ rows=rows.map((r,i)=>({r,i})).sort((a,b)=>String(a.r.date||'').localeCompare(String(b.r.date||''))||(a.r.time??0)-(b.r.time??0)||a.i-b.i).map(({r},i)=>({...r,position:spot(r),no:i+1,clock:r.date}));
+ // One line for each spreader and set of sizes, with the tests it was used for.
+ const kits=[],kitKeys=['spreader','marking','revision','device_id','measured_on','device_volume_mL','pad_OD_mm','disc_OD_mm','base_thickness_mm'];
+ for(const r of rows){const key=JSON.stringify(kitKeys.map(k=>r[k]??'')),kit=kits.find(k=>k.key===key);if(kit)kit.nos.push(r.no);else kits.push({...r,key,nos:[r.no]})}
+ for(const k of kits)k.tests=k.nos.map((n,i,a)=>n===a[i-1]+1&&n===a[i+1]-1?null:n).reduce((t,n,i,a)=>n==null?t:t+(t?a[i-1]===null?' to ':', ':'')+n,'');
+ const all=bookSheets(rows,skips),shown=name=>name==='Not tested'?skips:name==='Equipment'?kits:rows.filter(r=>name==='Test results'?r.status!=='Retake':name!=='Retakes'||r.status==='Retake');
+ const sheets=Object.fromEntries(Object.entries(all).filter(([name])=>name!=='Retakes'||shown(name).length)),names=['Summary',...Object.keys(sheets)],files={};
+ const rels=a=>'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+a.map(([type,path,full],i)=>'<Relationship Id="rId'+(i+1)+'" Type="'+(full||rel+'/'+type)+'" Target="'+path+'"/>').join('')+'</Relationships>';
+ files['_rels/.rels']=rels([['officeDocument','xl/workbook.xml'],['','docProps/core.xml','http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties']]);
  files['xl/_rels/workbook.xml.rels']=rels([...names.map((n,i)=>['worksheet','worksheets/sheet'+(i+1)+'.xml']),['styles','styles.xml']]);
- files['[Content_Types].xml']='<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'+[['workbook','sheet.main'],['styles','styles'],...names.map((n,i)=>['worksheets/sheet'+(i+1),'worksheet'])].map(([part,type])=>'<Override PartName="/xl/'+part+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.'+type+'+xml"/>').join('')+'</Types>';
- files['xl/workbook.xml']='<workbook xmlns="'+ns+'" xmlns:r="'+rel+'"><sheets>'+names.map((n,i)=>'<sheet name="'+n+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join('')+'</sheets></workbook>';
- files['xl/styles.xml']='<styleSheet xmlns="'+ns+'"><fonts count="3">'+[0,1,2].map(i=>'<font>'+(i?'<b/>':'')+'<sz val="'+(i===1?14:10)+'"/><color rgb="'+(i===2?'FFFFFFFF':'FF162C3F')+'"/><name val="Arial"/></font>').join('')+'</fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'+['FF142D42','FFF0F5F9'].map(c=>'<fill><patternFill patternType="solid"><fgColor rgb="'+c+'"/><bgColor indexed="64"/></patternFill></fill>').join('')+'</fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4">'+[[0,0],[1,0],[2,2],[0,3]].map(([a,b])=>'<xf numFmtId="0" fontId="'+a+'" fillId="'+b+'" borderId="0" xfId="0" applyFill="1" applyFont="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>').join('')+'</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
- names.forEach((name,index)=>{
-  const schema=sheets[name],end=col(schema.length-1);
-  const content=name==='Not tested'?skips:rows.filter(r=>index===3?r.status==='Retake':index===0?r.status!=='Retake':true);
-  function row(n,values,style,height){
-   return '<row r="'+n+'" ht="'+height+'" customHeight="1">'+values.map((x,i)=>{
-    if(x==null||x===''||x==='—')return '';
-    const key=schema[i][1],numeric=n>4&&(typeof x==='number'||/_mm$|^(chain|offset)$/.test(key))&&Number.isFinite(Number(x));
-    return '<c r="'+col(i)+n+'" s="'+style+'" '+(numeric?'t="n"><v>'+Number(x)+'</v>':'t="inlineStr"><is><t xml:space="preserve">'+xml(x)+'</t></is>')+'</c>'
-   }).join('')+'</row>'
-  }
-  files['xl/worksheets/sheet'+(index+1)+'.xml']='<worksheet xmlns="'+ns+'"><sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane xSplit="1" ySplit="4" topLeftCell="B5" activePane="bottomRight" state="frozen"/></sheetView></sheetViews><cols>'+schema.map((c,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+c[2]+'" customWidth="1"/>').join('')+'</cols><sheetData>'+row(2,['SandPatch Field   /   '+name],1,26)+row(3,[[(skips.some(s=>s.open)?'A run is NOT FINISHED, see the sheet Not tested. ':'')+'Saved readings only. Verify experimental photo results before QA use.','Spreader dimensions at capture. Test volume overrides appear on Test results.','Device GPS and image checks for all field records.','Depth withheld. These entries are excluded from Test results.','Positions skipped on site, with the reason given.'][index]],0,23)+row(4,schema.map(c=>c[0]),2,25)+content.map((r,i)=>row(i+5,schema.map(c=>r[c[1]]),i%2?3:0,Math.min(405,Math.max(33,...schema.map(c=>15*Math.ceil(String(r[c[1]]??'').length/(c[2]*.85))))))).join('')+'</sheetData><autoFilter ref="A4:'+end+(content.length+4)+'"/><mergeCells count="2"><mergeCell ref="A2:F2"/><mergeCell ref="A3:F3"/></mergeCells></worksheet>'
+ files['[Content_Types].xml']='<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'+[['workbook','sheet.main'],['styles','styles'],...names.map((n,i)=>['worksheets/sheet'+(i+1),'worksheet'])].map(([part,type])=>'<Override PartName="/xl/'+part+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.'+type+'+xml"/>').join('')+'<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>';
+ files['docProps/core.xml']='<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Sand patch test results</dc:title><dc:creator>SandPatch</dc:creator></cp:coreProperties>';
+ // Styles are made as they are asked for: font, fill, border, number format, side.
+ const fonts=['<sz val="10"/><color rgb="FF1F2A33"/>','<b/><sz val="18"/><color rgb="FF142D42"/>','<b/><sz val="10"/><color rgb="FFFFFFFF"/>','<b/><sz val="10"/><color rgb="FF1F2A33"/>','<sz val="10"/><color rgb="FF5B6B78"/>','<b/><sz val="12"/><color rgb="FF142D42"/>','<b/><sz val="10"/><color rgb="FFC00000"/>'],
+  fills=['','','FF142D42','FFF4F7FA','FFFFF2CC','FFE3EAF0'],formats=[...new Set(Object.values(bookNumber))].filter(f=>f!=='General'),xfs=[],
+  style=(font=0,fill=0,border=0,format='General',side='left',wrap=1)=>{const x='<xf numFmtId="'+(format==='General'?0:164+formats.indexOf(format))+'" fontId="'+font+'" fillId="'+fill+'" borderId="'+border+'" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="'+side+'" vertical="center"'+(side==='left'&&wrap?' indent="1"':'')+(wrap?' wrapText="1"':'')+'/></xf>',at=xfs.indexOf(x);return at<0?xfs.push(x)-1:at};
+ style(0,0,0,'General','general',0);
+ const excelDay=v=>{const t=Date.parse(String(v).slice(0,16)+(String(v).length>10?':00Z':'T00:00:00Z'));return Number.isFinite(t)?t/864e5+25569:null};
+ const cell=(ref,x,s,numeric)=>'<c r="'+ref+'" s="'+s+'"'+(x==null||x===''||x==='—'?'/>':numeric?'><v>'+Number(x)+'</v></c>':' t="inlineStr"><is><t xml:space="preserve">'+xml(x)+'</t></is></c>');
+ const row=(n,height,cells)=>'<row r="'+n+'" ht="'+height+'" customHeight="1">'+cells+'</row>';
+ const page=({cols,data,panes='',merges=[],filter='',wide,colour})=>'<worksheet xmlns="'+ns+'"><sheetPr><tabColor rgb="'+colour+'"/><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" showGridLines="0"'+(colour==='FFFF823D'?' tabSelected="1"':'')+'>'+panes+'</sheetView></sheetViews><cols>'+cols.map((w,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>').join('')+'</cols><sheetData>'+data+'</sheetData>'+(filter?'<autoFilter ref="'+filter+'"/>':'')+(merges.length?'<mergeCells count="'+merges.length+'">'+merges.map(m=>'<mergeCell ref="'+m+'"/>').join('')+'</mergeCells>':'')+
+  '<printOptions horizontalCentered="1"/><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="'+(wide?'landscape':'portrait')+'" fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>&amp;L&amp;8Sand patch test results&amp;C&amp;8&amp;A&amp;R&amp;8Page &amp;P of &amp;N</oddFooter></headerFooter></worksheet>';
+ const defined=[],note={'Test results':'One line for each patch, in the order tested. More columns to the right: site, GPS, spreader, notes and test ID.','Equipment':'The spreader used, with its sizes on that day. The test numbers are those on the sheet Test results.','Capture checks':'How each photo was measured, and the checks it passed.','Retakes':'Photos that gave no reading. They are not in the results.','Not tested':'Planned spots with no test, and why.'};
+ {
+  const {about,open,notes,lines,total}=bookSummary(rows,skips),W=[26,14,24,10,14,14,14],data=[],merges=[];let n=2;
+  const add=(height,cells)=>{data.push(row(n,height,cells));n++},span=(from,to)=>merges.push(col(from)+n+':'+col(to)+n),fill=(from,to,s)=>Array.from({length:to-from+1},(_,i)=>cell(col(from+i)+n,'',s)).join('');
+  span(0,6);add(30,cell('A'+n,'Sand patch test results',style(1,0,0,'General','left',0)));
+  span(0,6);add(18,cell('A'+n,'Pavement surface texture depth',style(4,0,0,'General','left',0)));n++;
+  for(const s of open){span(0,6);const text=(s.road?s.road+': ':'')+s.reason+'.';add(22,cell('A'+n,text,style(6,4,1))+fill(1,6,style(6,4,1)))}
+  if(open.length)n++;
+  for(const [k,v] of about){span(1,6);add(Math.max(20,14*Math.ceil(String(v).length/85)+6),cell('A'+n,k,style(3,3,1))+cell('B'+n,v,style(0,0,1))+fill(2,6,style(0,0,1)))}
+  n++;add(22,cell('A'+n,'Texture depth by position',style(5,0,0,'General','left',0)));
+  const top=n;add(32,['Road','Direction','Position','Patches','Mean (mm)','Lowest (mm)','Highest (mm)'].map((x,i)=>cell(col(i)+n,x,style(2,2,1,'General',i>2?'center':'left'))).join(''));
+  const out=(v,font,bg)=>add(20,v.map((x,i)=>cell(col(i)+n,x,style(font,bg,1,i>3?bookNumber.depth:i===3?bookNumber.whole:'General',i>2?'center':'left'),i>2)).join(''));
+  lines.forEach((v,i)=>out(v,0,i%2?3:0));if(total)out(total,3,5);
+  n++;for(const t of notes){span(0,6);add(14*Math.ceil(t.length/115)+4,cell('A'+n,t,style(4)))}
+  files['xl/worksheets/sheet1.xml']=page({cols:W,data:data.join(''),merges,colour:'FFFF823D'});
+  defined.push(['_xlnm.Print_Area',0,"'Summary'!$A$1:$G$"+(n-1)]);
+  if(lines.length>25)defined.push(['_xlnm.Print_Titles',0,"'Summary'!$"+top+':$'+top])
+ }
+ Object.entries(sheets).forEach(([name,full],index)=>{
+  const bar=full.indexOf(null),schema=full.filter(Boolean),print=bar<0?schema.length:bar,content=shown(name),end=col(schema.length-1),at=index+1;
+  const height=r=>Math.min(400,Math.max(20,...schema.map(c=>13*Math.ceil(String(c[3]?'':r[c[1]]??'').length/(c[2]*.95))+7)));
+  const body=content.map((r,i)=>row(i+5,height(r),schema.map((c,j)=>{
+   const [,key,,kind]=c,date=kind==='date'||kind==='time',x=date?excelDay(r[key]):r[key]==='—'?'':r[key],number=!!kind&&x!=null&&x!==''&&Number.isFinite(Number(x)),value=date&&x==null?r[key]:kind==='date'?Math.floor(x):kind==='time'&&x!=null?x-Math.floor(x):x;
+   const flag=key==='check'&&x||key==='status'&&/^Estimate/.test(x);
+   return cell(col(j)+(i+5),value,style(key==='MTD_mm'?3:0,flag?4:i%2?3:0,1,number?bookNumber[kind]:'General',kind||key==='direction'?'center':'left'),number)
+  }).join(''))).join('');
+  files['xl/worksheets/sheet'+(at+1)+'.xml']=page({wide:true,colour:'FF142D42',cols:schema.map(c=>c[2]),panes:'<pane xSplit="1" ySplit="4" topLeftCell="B5" activePane="bottomRight" state="frozen"/>',filter:content.length?'A4:'+end+(content.length+4):'',
+   data:row(2,28,cell('A2',name,style(1,0,0,'General','left',0)))+row(3,18,cell('A3',note[name],style(4,0,0,'General','left',0)))+row(4,34,schema.map((c,j)=>cell(col(j)+4,c[0],style(2,2,1,'General',c[3]||c[1]==='direction'?'center':'left'))).join(''))+body});
+  defined.push(['_xlnm.Print_Area',at,"'"+name+"'!$A$1:$"+col(print-1)+'$'+Math.max(5,content.length+4)],['_xlnm.Print_Titles',at,"'"+name+"'!$4:$4"]);
+  if(content.length)defined.push(['_xlnm._FilterDatabase',at,"'"+name+"'!$A$4:$"+end+'$'+(content.length+4),1])
  });
+ files['xl/workbook.xml']='<workbook xmlns="'+ns+'" xmlns:r="'+rel+'"><sheets>'+names.map((n,i)=>'<sheet name="'+n+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join('')+'</sheets><definedNames>'+defined.sort((a,b)=>a[0].localeCompare(b[0])||a[1]-b[1]).map(([n,i,ref,hidden])=>'<definedName name="'+n+'" localSheetId="'+i+'"'+(hidden?' hidden="1"':'')+'>'+ref+'</definedName>').join('')+'</definedNames></workbook>';
+ const side=k=>'<'+k+' style="thin"><color rgb="FFC9D3DB"/></'+k+'>';
+ files['xl/styles.xml']='<styleSheet xmlns="'+ns+'"><numFmts count="'+formats.length+'">'+formats.map((f,i)=>'<numFmt numFmtId="'+(164+i)+'" formatCode="'+f+'"/>').join('')+'</numFmts><fonts count="'+fonts.length+'">'+fonts.map(f=>'<font>'+f+'<name val="Arial"/></font>').join('')+'</fonts><fills count="'+fills.length+'"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'+fills.slice(2).map(c=>'<fill><patternFill patternType="solid"><fgColor rgb="'+c+'"/><bgColor indexed="64"/></patternFill></fill>').join('')+'</fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>'+['left','right','top','bottom'].map(side).join('')+'<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="'+xfs.length+'">'+xfs.join('')+'</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
  return zipParts(files)
 }
 let workbook=null;

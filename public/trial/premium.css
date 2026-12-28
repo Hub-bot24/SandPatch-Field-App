@@ -472,5 +472,40 @@ footer{padding-bottom:max(32px,env(safe-area-inset-bottom))}
 #outcome .bigPlace{font-size:21px;font-weight:600;margin-top:4px}
 #outcome .outNotes{display:block;font-size:15px;line-height:1.35;font-weight:500;margin-top:8px;opacity:.92}
 #undoBar{display:flex;align-items:center;gap:12px;justify-content:space-between;background:#fff3d6;color:#3d2500;border-radius:12px;padding:10px 14px;margin:0 0 12px;font-weight:600}#undoBar[hidden]{display:none}
+/* Saved: green, and the next photo always in view. Only a photo that is not stored yet stays amber. */
+.outActs,.outRest{display:contents}
+#outcome.passed:not(:has(#outKept)){--signal:#006447}
+#outcome.passed .bigSign{width:auto!important;margin:0 auto!important;padding:0}#outcome.passed .bigSign svg{width:84px;height:84px}
+#outcome.passed h2{font-size:27px!important;margin:6px 0 4px!important}
+#outcome.passed #outGPS{margin:10px 0}
+#outcome.passed .outActs{display:grid;gap:10px;position:sticky;bottom:0;margin:auto -24px 0;padding:12px 24px 4px;background:var(--signal);z-index:2}
+#outcome.passed .outRest{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#outcome.passed .outRest button{margin:0;min-height:48px;font-size:15px;padding:4px 8px;line-height:1.2;white-space:normal;border:1px solid #ffffff85;border-radius:12px;background:transparent;color:#fff;font-weight:600}
+#outcome.passed #outPrimary{min-height:84px;margin:0!important;font-size:25px;gap:14px;line-height:1.15}#outcome.passed #outPrimary svg{width:34px;height:34px;flex:none}
+#outPrimary small{display:block;font-size:16px;font-weight:600;margin-top:3px}
+@media(max-width:680px){#outcome.passed{padding:14px 24px max(10px,env(safe-area-inset-bottom))}}
+@media(max-height:570px){#outcome.passed .bigSign{display:none}#outcome.passed #outPrimary{min-height:64px}#outcome.passed .bigDepth{font-size:40px}}
+.placeTop{display:flex;gap:14px;align-items:center}.placeTop img{width:110px;border-radius:10px}.placeTop b{font-size:24px}.placeLane{margin:12px 0 5px;font-weight:600}.placeSpots{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}#body .placeSpots button{min-height:52px;justify-content:center}#body .placeSpots [aria-pressed=true]{background:#ff8a3d;border-color:#ff8a3d}#placeSave{margin-top:16px}
+
+#projectStart{margin:6px 0 10px;min-height:58px;font-size:18px}#projectStart[hidden]{display:none}
+#projectStart:not([hidden])+.actions #begin{background:transparent;color:#fff;border:1px solid #ffffff45;box-shadow:none}
+#outcome.passed #outPrimary small{display:block;font-size:15px;font-weight:600;margin-top:3px}
+/* The road on the saved screen: just done, done before, next. */
+#outcome.passed{justify-content:flex-start!important}#outMap{margin:0;min-width:0;text-align:center}#outMap[hidden]{display:none}#outMap p{margin:0 0 6px;color:#fff;font-size:16px;font-weight:700}
+#outMap .roadTrack{border:1.5px solid #ffffff66}
+#outMap .drawLane span{padding:7px 0 8px;font-size:14px}
+#outMap .drawLane b{width:32px;height:32px}
+#outMap .runDone{color:#ffffffa6}#outMap .runDone b{background:transparent;color:#ffffffb8;border-color:#ffffff80}
+#outMap .runJust{color:#fff}#outMap .runJust b{background:#fff;color:#007a4d;border-color:#fff;font-size:21px;font-weight:900;box-shadow:0 0 0 3px #17b978}
+#outMap .runHere{background:#ffd43b;color:#14202a}#outMap .runHere b{background:#14202a;color:#ffd43b}
+#outcome.passed #outPrimary{background:#ffd43b;color:#14202a}
+#outcome.passed:not(.odd) .bigSign svg{width:62px;height:62px}
+
+/* Nothing half painted is ever shown while the app opens. */
+#opening{display:grid;gap:18px;max-width:420px;margin:22vh auto 0;padding:0 24px;text-align:center;font-size:18px;font-weight:600}
+#opening p{margin:0}
+#opening .btn[hidden],body.opened:not(.failed) #opening{display:none}
+body:is(:not(.opened),.failed) :is(main,header nav,header .profile,.trialBar){visibility:hidden}
+body:is(:not(.opened),.failed) main{height:0;overflow:hidden}
 
 .trialBar{background:#ffd23f;color:#2b2100;padding:9px 16px;text-align:center;font-size:14px;line-height:1.35}

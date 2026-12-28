@@ -102,7 +102,7 @@ async function finishDay(){
     '<ul class="dayList">'+(i?'':(!saved?line(0,'Your Excel form is not chosen yet, so it is left out.<br><button class="textBtn" id="dayForm">Choose my form</button><input type="file" id="dayFormFile" hidden><span id="dayFormError" class="fieldWarn" role="alert"></span>'):(forms.length?line(1,'Your Excel form, filled: '+esc(forms.map(f=>f[0].slice(13,-5)).join(', '))):'')+failed.map(f=>line(0,esc(f))).join('')))+
     line(1,dayCount(photos,fresh.length&&fresh.length<mine.length?'new photo':'photo'))+(good?line(1,'Backup of these tests'):line(0,'The backup part did not pass its check. Use Save backup as well.'))+
     lost.map(r=>line(0,'A photo could not be read: '+esc([r.fields.road,r.fields.chain?'CH '+r.fields.chain:'',r.m.position].filter(Boolean).join(' · ')||r.id)+'. Its readings are in the results sheet, but it is not in the backup.')).join('')+
-    (keptDraft?line(0,'1 unsaved test is not in this file. Open it from the start screen.'):'')+'</ul>',
+    (keptDraft?line(0,keptDrafts.length===1?'1 unsaved test is not in this file. Open it from the start screen.':keptDrafts.length+' unsaved tests are not in this file. Open them from the start screen.'):'')+'</ul>',
     parts.length>1?'Save part'+label:'Save the day',()=>{
      if(i+1<parts.length)return step(i+1).catch(fail);
      persist(dayKey,String(at));if(!unsafe)persist(backupKey,String(Math.max(at,+pref(backupKey)||0)));syncExcel();
