@@ -98,7 +98,7 @@ function listSpot(r){
  const side=/shoulder$/.test(path)?path.replace(' shoulder','')+' SH':names[path]||path;
  const spot=[lane,side].filter(Boolean).join(' ');
  // Only a volume may put a bare 100 in this column: the form reads it as 100 mL.
- return {group:JSON.stringify([s?.id,s?.station,f.chain,s?s.side+(s.lane||1):lane||side]),chain:f.chain!==''&&f.chain!=null&&Number.isFinite(+f.chain)?+f.chain:s?'Stop '+(s.station+1):'',offset:[offset,spot].filter(Boolean).join(' ')||'',direction:s?.direction||f.direction||''}
+ return {group:JSON.stringify([s?.id,s?.station,f.chain,s?s.side+(s.lane||1):lane||side]),chain:f.chain!==''&&f.chain!=null&&Number.isFinite(+f.chain)?+f.chain:s?'Stop '+(s.station+1):'',offset:[offset,spot].filter(Boolean).join(' ')||'',direction:s?(typeof laneWay==='function'?laneWay(s):s.direction):f.direction||''}
 }
 // The form takes diameters to the nearest 1 mm and works from those.
 function listReading(r){
@@ -188,6 +188,7 @@ function listPage(form,page,head,skips,flags=[],checks=new Map()){
  // The same remark is written once, with every patch it is about.
  const remarks=new Map();
  for(const [,r] of page.rows)if(checks.has(r.id)){const s=listSpot(r),text=checks.get(r.id);remarks.set(text,[...(remarks.get(text)||[]),[typeof s.chain==='number'?'CH '+s.chain:s.chain,s.direction,s.offset].filter(x=>x!=='').join(' ')])}
+ if(typeof bendNotes==='function')notes.push(...bendNotes(page.rows.map(([,r])=>r)));
  for(const [text,spots] of remarks)notes.push('Please check '+spots.join(', ')+': '+text)
  if(form.first.AM)notes.push('Allowances: L/m² from '+guideTable[head.guide]+(head.proposed?', '+head.proposed+' mm proposed':'')+'.',...told);
  if(form.first.AM&&lanes.length)notes.push('Variable spray rate: consider a variable spray rate. The allowance differs by 0.3 L/m² or more across the lane at: '+lanes.map(x=>(x.stop.chain===''?'Stop '+(x.stop.station+1):'CH '+x.stop.chain)+' '+x.place+(x.sure?'':x.rough?' (from an estimated size)':' (borderline)')).join('; ')+'.');

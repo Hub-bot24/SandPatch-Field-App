@@ -209,7 +209,7 @@ function aboutMiddle(t){
  return out
 }
 // Limits set on simulated seals, then checked on patches they were not set on.
-const edgeLimits={cloth:{straight:.3,dent:.075,dark:.09,deepest:.215,deep:.105,straightDeep:.41,unlike:1.6},linear:true,burnt:1,split:.45,contrast:.3,pale:.25,unseen:.3,grain:.045,rougher:1.35,rough:.065,bump:.2,dent:.1,alike:.55,weakRays:14,gap:24,past:1.015,eighth:9,fewer:27,even:.03,sky:.45,blue:.6,dull:.22,dullest:.06,lift:1.5,drop:.55,strip:24,strips:[.3,2.2,8],smooth:.4,plainer:.5,bulge:.12};
+const edgeLimits={cloth:{straight:.3,straightest:.2,strewn:.4,dent:.075,dark:.09,deepest:.215,deep:.105,straightDeep:.41,unlike:1.6},linear:true,burnt:1,split:.45,contrast:.3,pale:.25,unseen:.3,grain:.045,rougher:1.35,rough:.065,bump:.2,dent:.1,alike:.55,weakRays:14,gap:24,past:1.015,eighth:9,fewer:27,even:.03,sky:.45,blue:.6,dull:.22,dullest:.06,lift:1.5,drop:.55,strip:24,strips:[.3,2.2,8],smooth:.4,plainer:.5,bulge:.12};
 // Average change between points 2 mm apart in a band around the traced edge.
 // Stone is grainy and sand is smooth, even when the sand is in shade.
 function edgeGrain(rect,N,t,from,to){
@@ -271,8 +271,8 @@ function straightness(t){
 // too, up to a fifth of the radius on the site photos, but the ground in those is the same
 // road: just as coarse, and no warmer in colour. (Bluer is only shade.)
 function clothOver(t,rect,N,dim){
- const L=edgeLimits.cloth,flat=straightness(t);if(Math.min(...flat)<L.straight)return true;
- const n=t.radius.length,even=evenRays(t,3),{off,oval}=ovalThrough(t,even,.035,.08,.45*n,8);if(!off)return false;
+ const L=edgeLimits.cloth,flat=straightness(t),least=Math.min(...flat);if(least<L.straightest)return true;
+ const n=t.radius.length,even=evenRays(t,3),{off,oval}=ovalThrough(t,even,.035,.08,.45*n,8);if(!off)return least<L.straight;
  const out=off.map((v,j)=>t.skip[j]?0:v);
  const at=(j,r)=>{
   const a=j*2*Math.PI/n,x=Math.round(t.center[0]+r*Math.cos(a)),y=Math.round(t.center[1]+r*Math.sin(a)),i=y*N+x;
@@ -312,6 +312,15 @@ function clothOver(t,rect,N,dim){
   // ever strays less than .6. So does ground much darker than the road.
   return coarse<1.05&&Math.max(0,.9-straight)/.4+Math.max(0,warmer)/.02+Math.max(0,1-coarse)/.2+.7*Math.max(0,darker-.4)>L.unlike
  };
+ // A side this straight is cloth, unless loose sand lies on the road along it: then
+ // the ground there is lighter than the road elsewhere, as coarse and no warmer.
+ if(least<L.straight){
+  const from=flat.indexOf(least),part=(a,b)=>ground(Array.from({length:b-a+1},(_,k)=>(from+a+k+n)%n).filter(j=>!t.skip[j]).map(j=>[j,t.radius[j]+8,t.radius[j]+32]));
+  const here=part(-10,10),road=[];for(let k=15;k+14<n-15;k+=10){const ground=part(k,k+14);if(ground&&here&&ground.dark===here.dark)road.push(ground)}
+  if(road.length<3)return true;
+  const coarse=[0,1].reduce((sum,k)=>sum+here.grain[k]/med(road.map(r=>r.grain[k]))/2,0);
+  if(coarse<.9||here.colour-med(road.map(r=>r.colour))>.015||Math.log2(here.light/med(road.map(r=>r.light)))<L.strewn)return true
+ }
  // Every dent by itself: the deepest can be the patch's own.
  for(let a=0;a<n;a++){
   if(out[a]>=-.025||out[(a-1+n)%n]<-.025)continue;
@@ -406,7 +415,7 @@ function bridgeSide(t,rect,N){
  for(let j=0;j<n;j++){if(lost[j])continue;const row=terms(j);for(let a=0;a<5;a++){for(let b=0;b<5;b++)M[a][b]+=row[a]*row[b];M[a][5]+=row[a]*t.radius[j]}}
  const fit=solve(M);if(!fit)return false;
  const oval=t.radius.map((_,j)=>terms(j).reduce((sum,v,a)=>sum+v*fit[a],0));
- if(near.some((v,j)=>v&&(oval[j]-end[j]>.05*oval[j]||end[j]-oval[j]>.11*oval[j])))return false;
+ if(near.some((v,j)=>v&&(oval[j]-end[j]>.05*oval[j]||end[j]-oval[j]>.125*oval[j])))return false;
  // Sand that is in view counts, also where it bulges out past the oval.
  out.forEach((v,j)=>{if(v){t.radius[j]=near[j]?Math.max(oval[j],Math.min(t.radius[j],end[j])):oval[j];t.skip[j]=true}});
  return true
@@ -727,7 +736,7 @@ function learnt(rect,N,at,taken,tool,inner,u){
 // the edge without the film comes back, or null where there is none.
 // On a road unlike those it learnt from it also misses sand well inside the
 // patch, and then it does not count (`sure`).
-const filmLimits={thick:.12,over:.012,thin:.06,some:.004,wide:7,sure:.95,full:.28,sound:.4,beside:8,least:.01,little:.005,apart:-.004,deep:.18,dark:.43,seen:.01,firm:.2,edge:1.4,veil:2.3,both:2.37,ring:10.54,seam:1.21,solid:1.33,thickest:4.5,round:.03,much:.02,clear:.3,swept:[.04,.025],open:[.048,.02],single:[.06,.02],heavy:[.07,.02],worst:[.085,.03],sandy:3,middle:[.05,.025]};
+const filmLimits={thick:.12,over:.012,thin:.06,some:.004,wide:7,sure:.95,full:.28,sound:.4,beside:8,least:.01,little:.005,apart:-.004,deep:.18,dark:.43,seen:.01,firm:.2,edge:1.4,veil:18.6,bare:17,hint:2.3,seam:1.21,solid:1.33,thickest:4.5,round:.03,much:.02,clear:.3,swept:[.04,.025],open:[.055,.02],single:[.06,.02],heavy:[.07,.02],worst:[.085,.03],sandy:3,middle:[.05,.025]};
 function underFilm(t,{inside,film,cover},N,rect=null){
  const W=N/4,n=t.radius.length,at=(a,x,y)=>{
   x=clamp(x/4-.375,0,W-1.01);y=clamp(y/4-.375,0,W-1.01);const i=Math.floor(x),j=Math.floor(y),u=x-i,v=y-j,k=j*W+i;
@@ -805,11 +814,14 @@ function sandFringe(rect,t,N){
  }
  return light.length<20?null:+(median(speck)/.25+median(light)/.11).toFixed(2)
 }
-// A ring of loose sand as dense as the patch looks like the patch itself. Compared
-// with the patch further in, the last 6 mm inside its edge are more speckled, with
-// more holes, and end more sharply. `ring` puts that in one number, about 8.5 on
-// clean patches. Where the ring meets the patch there is a seam, much more
-// speckled than what lies further in: `seam`, 1.3 at most without a ring.
+// Loose sand past the edge, thin or as dense as the patch, set against the same
+// photo: the last 6 mm inside the edge are more speckled than the patch further in,
+// with more holes, and end more sharply, and the first 3 mm outside are lighter than
+// the road further out. Against its own patch and road, because rough or pale road
+// is speckled and light by itself. `ring` puts it in one number, set on photos of
+// four patches, each time on three and tried on the fourth. Where a dense ring meets
+// the patch there is a seam, much more speckled than what lies further in: `seam`,
+// 1.3 at most without a ring.
 function sandRim(rect,t,N){
  const n=t.radius.length,level=(a,q)=>{a=a.filter(v=>v!==null).sort((x,y)=>x-y);return a.length?a[Math.floor(q*(a.length-1))]:null};
  const lines=t.radius.map((edge,j)=>{
@@ -835,9 +847,8 @@ function sandRim(rect,t,N){
  });
  if(bands.some(b=>b.all<100||b.steps<100))return null;
  const mean=(from,to,f)=>bands.slice(from,to).reduce((a,b)=>a+f(b),0)/(to-from),light=b=>b.light/b.all,speck=b=>b.speck/b.steps,inner=mean(0,4,speck);
- const grain=100*bands[8].holes/bands[8].all*mean(8,10,speck);
- return {ring:+(1.13*grain+2.42*speck(bands[8])/inner+4.37*(light(bands[9])-light(bands[10]))+2.59*light(bands[9])/mean(0,6,light)).toFixed(2),
-  seam:+(Math.max(...bands.slice(4,7).map(speck))/inner).toFixed(2)}
+ const grain=100*bands[8].holes/bands[8].all*mean(8,10,speck),seam=Math.max(...bands.slice(4,7).map(speck))/inner;
+ return {ring:+(1.84*grain+9.3*(light(bands[9])-light(bands[10]))+9.11*seam+21.98*light(bands[10])-7.75*light(bands[8])/mean(0,6,light)).toFixed(2),seam:+seam.toFixed(2)}
 }
 // Lays bare road over such a film in each of `views`, taken from beside it at the
 // same distance from the edge, mirrored. Says how much smaller that makes the patch
@@ -875,23 +886,24 @@ function between(p,q){
   axes:p.axes.map(([a,b])=>{const m=[(a[0]+b[0])/2,(a[1]+b[1])/2];return [a,b].map(e=>e.map((v,j)=>m[j]+(v-m[j])*k))}),
   ...(p.ring?{ring:p.ring.map(v=>+(v*k).toFixed(1))}:{})}
 }
-// How much the ground beside the edge looks like blown sand, in one number.
-const sandSigns=signs=>signs?(signs.fringe??0)+3*signs.strong+60*Math.max(0,-(signs.drift??0)):0;
+// How much the ground at the edge looks like loose sand, in one number.
+// `sandHint` goes by the ground beside the edge alone, and rough road has it too.
+// `sandSigns` goes by `sandRim` and the film seen outside; `bare` stands in where
+// there is no rim to go by.
+const sandHint=signs=>signs?(signs.fringe??0)+3*signs.strong+60*Math.max(0,-(signs.drift??0)):0;
+const sandSigns=signs=>signs?(signs.ring??filmLimits.bare)+15.87*(signs.strong??0):0;
 // Sand blown over the road can hide part of the edge. The signs: film was taken
-// off, the ground beside the edge looks sandy, film was seen round it, or the usual
-// reading goes further out. The size is then an estimate, and this is how much
-// smaller and larger the patch may be. Film that was left on only makes it read
-// wide, most of all in the thickest sand or where the usual reading found no patch. Set on photos of four
+// off, the edge shows those in `sandSigns`, or the ground beside it is very sandy.
+// The size is then an estimate, and this is how much smaller and larger the patch
+// may be. Film that was left on only makes it read wide, most of all in the
+// thickest sand or where the usual reading found no patch. Set on photos of four
 // patches, each read by networks that had never seen that patch. A size itself is
 // never shifted: a ragged patch can show the same signs without any film. Null for
 // a plain reading.
-// The same for a dense ring at the edge, where those signs help a little.
-const sandRing=signs=>signs?(signs.ring??0)+.315*sandSigns(signs):0;
 function sandRange(film,signs,alone){
  const {seen,veil,thickest,swept,open,single,heavy,worst}=filmLimits,sandy=signs?.fringe??0;
- const ringed=sandRing(signs)>filmLimits.ring||signs?.seam>filmLimits.seam;
- if(film<=seen&&sandSigns(signs)<=veil&&!ringed)return null;
- if(ringed||sandy>thickest)return worst;
+ if(film<=seen&&sandSigns(signs)<=veil&&sandy<=filmLimits.sandy)return null;
+ if(signs?.seam>filmLimits.seam||sandy>thickest)return worst;
  if(sandy>filmLimits.sandy)return heavy;
  return alone&&film<=seen?single:film>seen?swept:open
 }
@@ -900,8 +912,8 @@ function sandRange(film,signs,alone){
 // on a clean road, so they have to hold for the looks together.
 function sandRanges(rows){
  const read=rows.filter(r=>r.ds&&r.shade),told=read.filter(r=>r.shade.estimate);if(!told.length)return null;
- const middle=score=>{const v=read.map(r=>score(r.shade.signs));return (Math.max(...v)+Math.min(...v))/2},off=told.some(r=>r.shade.kept||r.shade.film>filmLimits.seen||!r.shade.signs);
- if(!off&&middle(sandSigns)<=filmLimits.both&&middle(sandRing)<=filmLimits.ring&&middle(s=>s?.seam??1)<=filmLimits.seam)return null;
+ const signs=read.map(r=>sandSigns(r.shade.signs)),off=told.some(r=>r.shade.kept||r.shade.film>filmLimits.seen||!r.shade.signs||r.shade.signs.fringe>filmLimits.sandy);
+ if(!off&&(Math.max(...signs)+Math.min(...signs))/2<=filmLimits.veil)return null;
  return [0,1].map(i=>Math.max(...told.map(r=>r.shade.estimate[i])))
 }
 function shadeChoice(usual,other,shade){
@@ -937,8 +949,9 @@ function pickReading(usual,other,shade){
  if(other.film)return a&&b||haze?{...other,shade:both}:{...usual,good:false,shade:both};
  if(a&&b){
   const gap=Math.abs(both.gap);
-  // Over a film the usual reading goes too far out.
-  if(!shade&&sandRange(0,other.signs)&&both.gap<0&&gap<=shadeMost)return {...other,shade:both};
+  // Over a film the usual reading goes too far out. A hint of sand is enough here,
+  // as this only picks between two readings that are close.
+  if(!shade&&(sandHint(other.signs)>filmLimits.hint||sandRange(0,other.signs))&&both.gap<0&&gap<=shadeMost)return {...other,shade:both};
   // The network takes a rim of sand along a shadow's edge for road, and
   // shadeStrip can go a little too far there, so the middle counts.
   if(usual.strip&&both.gap<0&&gap<=.04)return {...between(other,usual),shade:both};

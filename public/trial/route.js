@@ -124,7 +124,7 @@ function routeSkips(){
   if(slot&&!p.closed&&done.size){
    const here=group.filter(s=>done.has(s.key)).length;let all=0;
    if(!p.quick)for(let i=0;i<routeCount(p);i++)all+=routeOrder(p,routeAt(p,i)).length;
-   if(!p.quick||here)rows.push({road:slot.road,project:slot.project,lot:slot.lot,direction:slot.direction,position:slot.position,chain:slot.chain,stop_no:p.quick?slot.station+1:'',open:true,
+   if(!p.quick||here)rows.push({road:slot.road,project:slot.project,lot:slot.lot,direction:wayShown(slot),position:placeShown(slot),chain:slot.chain,stop_no:p.quick?slot.station+1:'',open:true,
     reason:p.quick?'Stop not finished, '+here+' of '+group.length+' spots tested so far':'Run not finished, '+done.size+' of '+all+' spots tested so far'})
   }
   // A test deleted or moved after the run was finished leaves its spot untested.
@@ -132,7 +132,7 @@ function routeSkips(){
   if(p.closed&&done.size)for(let i=0;i<routeCount(p);i++)for(const s of routeOrder(p,routeAt(p,i)))if(!done.has(s.key))gone[s.key]='Not tested';
   for(const [key,reason] of Object.entries({...gone,...p.skipped})){
    const s=done.has(key)?null:routeOrder(p,+key.split('-')[0]).find(x=>x.key===key);
-   if(s)rows.push({road:s.road,project:s.project,lot:s.lot,direction:s.direction,position:s.position,chain:s.chain,stop_no:p.quick?s.station+1:'',reason})
+   if(s)rows.push({road:s.road,project:s.project,lot:s.lot,direction:wayShown(s),position:placeShown(s),chain:s.chain,stop_no:p.quick?s.station+1:'',reason})
   }
  }
  return rows
@@ -169,7 +169,8 @@ function routeFar(state,rows){
 // How a saved test is named when the app has to point at it.
 const testName=r=>[r.fields.road,r.m.route?routeLine(r.m.route):[r.fields.chain&&'CH '+r.fields.chain+' m',r.m.position].filter(Boolean).join(' · ')].filter(Boolean).join(', ')||'the test of '+String(r.fields.date||'').replace('T',' ');
 function stationText(s){return s.chain===''?'Stop '+(s.station+1):'CH '+s.chain+' m'}
-function routeLine(s){return s?stationText(s)+' · '+s.position:'Run complete'}
+const placeShown=s=>typeof spotShown==='function'?spotShown(s):s.position,wayShown=s=>typeof laneWay==='function'?laneWay(s):s.direction;
+function routeLine(s){return s?stationText(s)+' · '+placeShown(s):'Run complete'}
 function routeMap(group,cursor,just=''){
  if(!group.length)return '';
  const slot=cursor?.slot,done=cursor?.done;
@@ -184,9 +185,9 @@ function routeMap(group,cursor,just=''){
   const s=row[0],sh=s.path==='S',cl=s.path==='C',same=!!i&&rows[i-1][0].side===s.side;
   const many=group.some(x=>x.side===s.side&&x.lane>1);
   const edge=sh||i&&rows[i-1][0].path==='S';
-  return '<div class="drawLane '+(sh?'shoulderLane ':'')+(cl?'centreSpot centreLine':i?(same?(edge?'solidEdge':'dashedEdge'):rows[i-1][0].path==='C'?'afterCentre':'centreLine'):'')+'" style="flex:'+row.length+'"><strong>'+(sh?'SH':cl?'CL':s.side==='M'?'Centre lane':s.direction+(many?' · L'+s.lane:''))+'</strong><div>'+row.map(p=>{
+  return '<div class="drawLane '+(sh?'shoulderLane ':'')+(cl?'centreSpot centreLine':i?(same?(edge?'solidEdge':'dashedEdge'):rows[i-1][0].path==='C'?'afterCentre':'centreLine'):'')+'" style="flex:'+row.length+'"><strong>'+(sh?'SH':cl?'CL':s.side==='M'?'Centre lane':wayShown(s)+(typeof laneAsk==='function'&&laneAsk(s)?'?':'')+(many?' · L'+s.lane:''))+'</strong><div>'+row.map(p=>{
    const saved=done?.has(p.key),here=slot?.key===p.key,out=!saved&&!here&&cursor?.skipped?.[p.key];
-   return '<span data-key="'+p.key+'" aria-label="'+esc(p.number+' '+p.position+(saved?' complete':here?' next':out?' skipped':''))+'" class="'+(saved?'runDone'+(p.key===just?' runJust':''):here?'runHere':out?'runSkip':'')+'"><b>'+(saved?'✓':out?'–':p.number)+'</b>'+(p.path==='S'?'SH':p.path==='C'?'Line':p.path==='D'?'Diff':p.path==='R'?'Right':'Left')+'</span>'
+   return '<span data-key="'+p.key+'" aria-label="'+esc(p.number+' '+placeShown(p)+(saved?' complete':here?' next':out?' skipped':''))+'" class="'+(saved?'runDone'+(p.key===just?' runJust':''):here?'runHere':out?'runSkip':'')+'"><b>'+(saved?'✓':out?'–':p.number)+'</b>'+(p.path==='S'?'SH':p.path==='C'?'Line':p.path==='D'?'Diff':p.path==='R'?'Right':'Left')+'</span>'
   }).join('')+'</div></div>'
  }).join('')+'</div></div>'
 }
@@ -199,7 +200,7 @@ function centreFocus(id){
 function stepNote(group,slot){
  if(!slot)return '';
  const i=group.findIndex(s=>s.key===slot.key);
- if(slot.path==='S')return i===0?'Start on the shoulder':slot.direction+' shoulder';
+ if(slot.path==='S')return i===0?'Start on the shoulder':wayShown(slot)+' shoulder';
  if(slot.path==='C')return 'On the centre line';
  if(slot.side==='M')return group[i-1].side!=='M'?'Into the centre lane':slot.path==='D'?'Between the wheel paths of the centre lane':'Far side of the centre lane';
  if(i&&group[i-1].side!==slot.side)return group[i-1].side==='M'?'Just past the centre lane':'Just across the centre line';
@@ -321,7 +322,7 @@ function routeReview(){
  const s=m.route;
  $('profile').innerHTML='<div class="runRead"><strong>'+esc(routeLine(s))+'</strong><br>Planned position · '+s.number+' of '+s.total+'</div>';
  $('roadstatus').textContent=s.chain===''?'Numbered stop · Chainage left blank.':'Planned chainage · GPS recorded separately.';
- $('progress').textContent=s.direction;
+ $('progress').textContent=wayShown(s);
  $('nextStation').innerHTML=recordId?'<button class="btn full" id="wrongSpot">Wrong spot? Move this test</button>':'';
  if(recordId&&$('wrongSpot'))on('wrongSpot',routeMoveMenu);
  $('station').textContent='Planned cross-section';
@@ -332,7 +333,7 @@ function routeSaved(row){
  const s=row.m.route;if(!s||routeActive()?.id!==s.id)return false;
  const next=routeProgress.slot,change=next&&next.direction!==s.direction;
  const p=routeActive(),boundary=stopFinished(p,routeProgress);
- const label=next?(next.station!==s.station?'Next stop · ':change?'Change to ':'Next · ')+next.position+(next.chain===''?'':' · CH '+next.chain):'Run complete';
+ const label=next?(next.station!==s.station?'Next stop · ':change?'Change to ':'Next · ')+placeShown(next)+(next.chain===''?'':' · CH '+next.chain):'Run complete';
  displayOutcome('passed','Saved on device','',label,()=>next?openScanner():homeScreen());
  if(next)nextPhoto([label,stoneNext()].filter(Boolean).join(' · '));
  savedMessage(row,routeLine(s),[laneNote(row).replace(/^\. /,'')]);
@@ -694,7 +695,7 @@ function routeForm(sameProject=false){
   try{
    const at=await compassRead(),d=compassPoint(at);if(!button.isConnected)return;
    $('runHeading').querySelector('[data-heading='+d+']').click();
-   say('The phone points '+headingWords[d].toLowerCase()+' ('+Math.round(at)%360+'°). The other side is '+headingWords[routeOpposite(d)].toLowerCase()+'. Not right? Tap the right one below.')
+   say('The phone points '+headingWords[d].toLowerCase()+' ('+Math.round(at)%360+'°). The other side is '+headingWords[routeOpposite(d)].toLowerCase()+'. Not right? Tap the right one below. Where the road bends, the GPS of each stop works out the new direction.')
   }catch(e){console.error('Compass',e);say(e?.told?e.message:'The compass could not be read. Tap the direction below.')}
   finally{button.disabled=false}
  });

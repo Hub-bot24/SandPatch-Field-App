@@ -27,7 +27,7 @@ function zipParts(parts){
 const bookNumber={depth:'0.00',one:'0.0',whole:'0',plain:'General',place:'0.000000',date:'dd/mm/yyyy',time:'hh:mm'};
 function bookSheets(rows,skips){
  const has=k=>rows.some(r=>r[k]!=null&&r[k]!==''),when=(list,ok)=>ok?list:[];
- const place=[['Road','road',24],['Stop','stop_no',8,'whole'],['Chainage (m)','chain',12,'plain'],['Direction','direction',11],['Position','position',22]].filter(c=>c[1]==='road'||c[1]==='position'||has(c[1])||c[1]==='chain'&&!has('stop_no'));
+ const place=[['Road','road',24],['Stop','stop_no',8,'whole'],['Chainage (m)','chain',12,'plain'],['Direction','direction',11],...when([['Direction at the start','lane_name',11]],rows.some(r=>r.lane_name&&r.lane_name!==r.direction)),...when([['Direction check','direction_check',11]],has('direction_check')),['Position','position',22]].filter(c=>c[1]==='road'||c[1]==='position'||has(c[1])||c[1]==='chain'&&!has('stop_no'));
  const job=[['Project','project',25],['Lot','lot',14],['Tested by','tester',18],['Existing surface','surface',22]];
  const gps=[['Latitude','lat',13,'place'],['Longitude','lon',13,'place'],['GPS ± (m)','accuracy_m',10,'whole']];
  const photo=when([['Photo file','photoFile',60]],has('photoFile')),day=[['Date','date',12,'date'],['Time','clock',8,'time']];
@@ -47,11 +47,12 @@ function bookSummary(rows,skips){
   days=[...new Set(tests.map(r=>String(r.date||'').slice(0,10)).filter(Boolean))].sort().map(d=>d.split('-').reverse().join('/')),stops=new Set(tests.map(r=>[r.road,r.project,r.lot,r.stop_no,r.chain].join('|'))).size;
  const about=[['Customer',head('customer')],['Contract / job no.',head('job')],['Project',one('project')],['Road',one('road')],['Lot',one('lot')],['Date tested',days.length>2?days[0]+' to '+days.at(-1):days.join(', ')],['Tested by',one('tester')],['Existing surface',one('surface')],['Existing stone',one('existing_stone_mm')&&one('existing_stone_mm')+' mm'],['Proposed stone',head('proposed')&&head('proposed')+' mm'],['Sand volume',one('volume_mL')&&one('volume_mL')+' mL'],['Patches tested',tests.length+(stops>1?' at '+stops+' stops':'')]].filter(x=>x[1]);
  const groups=new Map();
- for(const r of tests){const k=[r.road||'No road name',r.direction||'',r.position||'No position'],id=JSON.stringify(k);if(!groups.has(id))groups.set(id,{k,d:[]});groups.get(id).d.push(+r.MTD_mm)}
+ for(const r of tests){const k=[r.road||'No road name',r.lane_name||r.direction||'',r.position||'No position'],id=JSON.stringify(k);if(!groups.has(id))groups.set(id,{k,d:[]});groups.get(id).d.push(+r.MTD_mm)}
  const line=(k,d)=>[...k,d.length,d.reduce((a,b)=>a+b,0)/d.length,Math.min(...d),Math.max(...d)];
  const photos=tests.filter(r=>/^Spreader|^Estimate/.test(r.status)).length,estimates=tests.filter(r=>/^Estimate/.test(r.status)).length,questions=tests.filter(r=>r.check).length,open=skips.filter(s=>s.open),left=skips.length-open.length;
  const notes=[photos&&(photos===tests.length?'All':photos+' of '+tests.length)+' diameters were read from a photo, with the spreader as the scale. They are not yet proven against a ruler.',
   estimates&&estimates+' of them '+(estimates===1?'is an estimate':'are estimates')+', with the range given under Please check.',questions&&questions+' test'+(questions===1?' has':'s have')+' a remark under Please check on the sheet Test results.',left>0&&left+' planned spot'+(left===1?' was':'s were')+' not tested. See the sheet Not tested.',
+  tests.some(r=>r.lane_name&&r.lane_name!==r.direction)&&'The road bends. This table goes by the direction each lane had at the start; the sheet Test results has the direction at each stop.',
   'Texture depth = 4,000 × volume (mL) ÷ (π × mean diameter²).'].filter(Boolean);
  return {about,open,notes,lines:[...groups.values()].map(g=>line(g.k,g.d)),total:tests.length?line(['All tests','',''],tests.map(r=>+r.MTD_mm)):null}
 }
@@ -60,7 +61,7 @@ function bookFor(rows,skips=[]){
  const xml=x=>String(x).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
  const col=i=>i>=26?col(Math.floor(i/26)-1)+col(i%26):String.fromCharCode(65+i);
  // Numbered in the order the photos were taken.
- const spot=r=>String(r.position||'').split(' · ').filter((p,i)=>i||p!==r.direction).join(' · ');
+ const spot=r=>String(r.position||'').split(' · ').filter((p,i)=>i||p!==(r.lane_name||r.direction)).join(' · ');
  skips=skips.map(s=>({...s,position:spot(s)}));
  rows=rows.map((r,i)=>({r,i})).sort((a,b)=>String(a.r.date||'').localeCompare(String(b.r.date||''))||(a.r.time??0)-(b.r.time??0)||a.i-b.i).map(({r},i)=>({...r,position:spot(r),no:i+1,clock:r.date}));
  // One line for each spreader and set of sizes, with the tests it was used for.
@@ -108,7 +109,7 @@ function bookFor(rows,skips=[]){
   const body=content.map((r,i)=>row(i+5,height(r),schema.map((c,j)=>{
    const [,key,,kind]=c,date=kind==='date'||kind==='time',x=date?excelDay(r[key]):r[key]==='—'?'':r[key],number=!!kind&&x!=null&&x!==''&&Number.isFinite(Number(x)),value=date&&x==null?r[key]:kind==='date'?Math.floor(x):kind==='time'&&x!=null?x-Math.floor(x):x;
    const flag=key==='check'&&x||key==='status'&&/^Estimate/.test(x);
-   return cell(col(j)+(i+5),value,style(key==='MTD_mm'?3:0,flag?4:i%2?3:0,1,number?bookNumber[kind]:'General',kind||key==='direction'?'center':'left'),number)
+   return cell(col(j)+(i+5),value,style(key==='MTD_mm'?3:0,flag?4:i%2?3:0,1,number?bookNumber[kind]:'General',kind||/^(direction|lane_name)/.test(key)?'center':'left'),number)
   }).join(''))).join('');
   files['xl/worksheets/sheet'+(at+1)+'.xml']=page({wide:true,colour:'FF142D42',cols:schema.map(c=>c[2]),panes:'<pane xSplit="1" ySplit="4" topLeftCell="B5" activePane="bottomRight" state="frozen"/>',filter:content.length?'A4:'+end+(content.length+4):'',
    data:row(2,28,cell('A2',name,style(1,0,0,'General','left',0)))+row(3,18,cell('A3',note[name],style(4,0,0,'General','left',0)))+row(4,34,schema.map((c,j)=>cell(col(j)+4,c[0],style(2,2,1,'General',c[3]||c[1]==='direction'?'center':'left'))).join(''))+body});
