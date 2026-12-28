@@ -105,7 +105,8 @@ const oddTwinText=r=>'Looks like the same patch as '+testName(r)+'. If it is, de
 // Roads WA 311.1 wants a patch of at least 170 mm, and more sand below that.
 function sandNotes(row){
  const v=values(row.m);if(!v.depth)return [];
- return [v.depth<.3?'Under 0.3 mm, smoother than this test is meant for. Judge the texture by eye.':v.depth<.5?'Very smooth, so judge the texture by eye as well.':'',
+ return [sandWords(row.m),
+  v.depth<.3?'Under 0.3 mm, smoother than this test is meant for. Judge the texture by eye.':v.depth<.5?'Very smooth, so judge the texture by eye as well.':'',
   v.mean<170&&row.m.vol<=50?'Under 170 mm across, so '+row.m.vol+' mL is little sand here and the depth is less certain.':''].filter(Boolean)
 }
 // What to check in each test, for the Excel files. The question asked on site is

@@ -30,8 +30,8 @@ function nextStep(){
 }
 // The saved reading large enough for a glance: depth, how wide, and where.
 function savedMessage(row,place,notes=[]){
- const v=values(row.m),small=[...sandNotes(row),...notes,spreaderText(row)].filter(Boolean).join(' ');
- $('outMessage').innerHTML='<b class="bigDepth">'+format(v.depth,2)+' mm <small>deep</small></b> <b class="bigAcross">'+format(v.mean,0)+' mm across</b> <span class="bigPlace">'+esc(place)+'</span>'+(small?' <small class="outNotes">'+esc(small)+'</small>':'')
+ const v=values(row.m),e=sandEstimate(row.m),small=[...sandNotes(row),...notes,spreaderText(row)].filter(Boolean).join(' ');
+ $('outMessage').innerHTML='<b class="bigDepth">'+(e?'<small>about</small> ':'')+format(v.depth,2)+' mm'+(e?'':' <small>deep</small>')+'</b> <b class="bigAcross">'+(e?'About ':'')+format(v.mean,0)+' mm across'+(e?', between '+e.least+' and '+e.most:'')+'</b> <span class="bigPlace">'+esc(place)+'</span>'+(small?' <small class="outNotes">'+esc(small)+'</small>':'')
 }
 function savedFeedback(row,odd=''){
  if(row.m.route&&routeSaved(row)){spreaderFeedback(row);return oddShow(row,odd)}
@@ -60,6 +60,7 @@ function failureReason(state){
  const failed=state.burst?.rows.find(x=>!x.ds);
  const gate=failed?.reason||photoGate(state);
  const weak=failed?.weak||state.weak;
+ if(gate==='shape'&&failed?.shade?.learnt==='ring')return 'The edge of the sand isn\'t clear, so no size was given. If loose sand lies around the patch, clear it without touching the patch.';
  if((gate==='edge'||gate==='shape')&&weak?.length&&weak.length<5){
   const over=(failed?.over||[])[0];
   return over!==undefined?'Something seems to be lying over the '+edgeSide(over)+' edge of the sand (D'+(1+Math.floor(over/2))+').':
@@ -74,7 +75,7 @@ function retakeFeedback(){
  startShot()
  });
  $('outGPS').textContent='No depth recorded · Version '+APP_VERSION;
- if(++failedShots>=2||m.burst?.rows.some(r=>['small','damp'].includes(r.reason))){
+ if(++failedShots>=2||m.burst?.rows.some(r=>r.reason==='small')){
   $('outSecondary').textContent='Type in 4 tape measurements';
   $('outSecondary').onclick=()=>{outcome.close();$('edit').click()}
  }
@@ -91,7 +92,7 @@ function keptFeedback(row,kept){
   $('outOdd').innerHTML='<span id="outKept">'+(kept.edit?'':'The full photo is not stored yet. ')+keptWhy(kept.why)+' The app keeps trying by itself. Keep this page open.</span>';return
  }
  displayOutcome('retry','NOT stored yet. Keep this open','','Try again now',()=>{if(!outcome.open)outcome.showModal();$('outKept').textContent='Trying again…';keptRetry()});
- $('outMessage').innerHTML='<b class="bigDepth">'+format(values(row.m).depth,2)+' mm</b>'+esc(row.m.position||'');
+ $('outMessage').innerHTML='<b class="bigDepth">'+depthText(row.m)+'</b>'+esc([row.m.position,sandWords(row.m)].filter(Boolean).join(' · '));
  $('outOdd').hidden=false;$('outOdd').innerHTML='<span id="outKept">'+keptWhy(kept.why)+' Free some space. The app keeps trying by itself.'+(kept.edit?' The test as it was before this change is still stored.':' Write the depth down in case the app closes.')+'</span>';
  $('outSecondary').textContent='Next position';$('outSecondary').onclick=()=>{outcome.close();nextStep()}
 }
@@ -126,7 +127,7 @@ async function autoResult(gpsPromise,attemptID){
  records=[row,...records.filter(r=>r.id!==row.id)];
  if(stored){draftClear();if(arrived)arrivedClear(arrived)}
  // The test is safe by now, so nothing that goes wrong in the display may say otherwise.
- for(const step of [()=>stoneSaved(row,true),syncExcel,stationUpdate,update,()=>savedFeedback(row,oddCheck(row))])try{step()}catch(e){console.error(e);if(outcome.className==='saving')displayOutcome('passed','Saved on device',format(values(row.m).depth,2)+' mm','Next position',nextStep)}
+ for(const step of [()=>stoneSaved(row,true),syncExcel,stationUpdate,update,()=>savedFeedback(row,oddCheck(row))])try{step()}catch(e){console.error(e);if(outcome.className==='saving')displayOutcome('passed','Saved on device',depthText(row.m),'Next position',nextStep)}
  if(!stored){const kept=[...keptRows.values()].find(k=>k.row===row);if(kept)keptFeedback(row,kept)}
  if(!gpsPromise||row.m.gps)return;
  settleLocation(gpsPromise,row,seq,state)

@@ -195,7 +195,7 @@ function aimGuide(s){
 }
 // What to do about a full-size frame that could not be measured, in the few
 // words the live view has room for.
-const liveHints={damp:'The rim of the sand looks damp. Checking again',bright:'Very bright sand. Hold the phone a little lower',shape:'Checking the edge. Keep holding',edge:'Checking the edge. Keep holding',shadow:'Reading the edge across the shadow. Keep holding',
+const liveHints={bright:'Very bright sand. Hold the phone a little lower',shape:'Checking the edge. Keep holding',edge:'Checking the edge. Keep holding',shadow:'Reading the edge across the shadow. Keep holding',
  cut:'Lift the phone higher',angle:'Move over the tube',tubeAngle:'Look straight down the tube',noTube:'Look straight down the tube',outline:'Base not clear. Wipe sand off it',
  far:'Move closer',offCentre:'Bring the spreader to the middle',noSpreader:'Point at the spreader on the sand'};
 // Measures full-size frames in the background while the phone is lined up.
