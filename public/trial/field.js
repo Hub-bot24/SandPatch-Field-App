@@ -31,7 +31,6 @@ const reasons={
  cut:['Patch runs out of the photo','Lift the phone higher, so that all of the sand is in the photo with road showing around it, and retake.'],
  small:['Patch too small','The sand is hardly wider than the spreader, so a photo cannot measure it. Measure this patch four ways with a ruler and type the readings in.'],
  shape:['Edge not clear','Centre the patch and keep hands and tools off the edge, then retake. Or tap a diameter below and type your ruler readings.'],
- damp:['Sand looks damp','The rim of the sand is dark, as damp sand is, so a photo cannot show where it ends. Measure this patch four ways with a ruler and type the readings in.'],
  edge:['Check edges','One or more edges could not be read. Clear anything lying on them and retake. Or tap a diameter below and type your ruler readings.'],
  spacing:['Confirm scale','Measure your printed target before a depth is shown.'],
  screened:['Photo result','Experimental result. Check the four axes against independent field readings before QA use.']
@@ -47,17 +46,17 @@ function setBackdrop(im){
 function paintResult(){
  renderBurst();
  const {depth,ds,mean,hand,gate}=values(m);
- const clear=!!depth;
+ const clear=!!depth,range=sandEstimate(m);
  const plain=plainPhoto(m),info=whyNot(m,gate),weak=m.weak||[],nMarks=m.frame?.count||0;
  $('filename').textContent=m.burst?m.name:m.synthetic?'Simulation · '+(demoLight==='pair'?'Pocket kit':$('lighting').value):m.sample?'Field example':m.name;
  $('try').textContent=m.synthetic?'Field example':'Test a scan';
  $('try').hidden=!m.sample;
- $('status').textContent=m.synthetic?'Simulation':m.sample?'Example only':hand?'Manual':clear?'Experimental':'Depth withheld';
+ $('status').textContent=m.synthetic?'Simulation':m.sample?'Example only':hand?'Manual':range?'Estimate':clear?'Experimental':'Depth withheld';
  $('status').classList.toggle('ok',clear&&!m.sample);
  $('mainValue').classList.toggle('blocked',!clear);
- $('depth').textContent=clear?format(depth,2):!m.vol?'Set volume':m.altered?'Guides edited':info[0];
+ $('depth').textContent=clear?(range?'≈ ':'')+format(depth,2):!m.vol?'Set volume':m.altered?'Guides edited':info[0];
  $('mmUnit').hidden=!clear;
- $('mean').textContent=mean?format(mean)+' mm':'—';
+ $('mean').textContent=range?'About '+format(mean,0)+' mm, '+range.least+' to '+range.most:mean?format(mean)+' mm':'—';
  const labels=hand?['4 manual readings','Photo kept as record']:plain?['Photo kept','Type 4 readings']:[m.frame?.spreader?(m.frame.valid?'Spreader read':'Spreader not read'):nMarks+' / '+(m.frame?.compact||!nMarks?2:8)+' targets',m.ready?(8-weak.length)+' / 8 edges':'Edges unclear'];
  $('checks').innerHTML=labels.map((s,i)=>'<button data-check="'+i+'" class="'+(hand||(i?m.ready&&!weak.length&&!m.altered:m.frame?.valid)?'good':'bad')+'">'+icon(hand||(i?m.ready&&!weak.length&&!m.altered:m.frame?.valid)?'check':'warn')+s+'</button>').join('');
  $('auto').hidden=!m.frame?.valid&&!m.burst;$('scale').hidden=$('auto').hidden||!!m.frame?.spreader;
@@ -70,7 +69,7 @@ function paintResult(){
  }).join('');
  $('readings').querySelectorAll('button').forEach(b=>b.onclick=()=>inspectAxis(+b.dataset.num));
  const bySpreader=spreaderMean(m);
- let message=hand?'Calculated from four manually entered diameters.'+(bySpreader?' '+spreaderGap(bySpreader,mean):''):clear&&bySpreader?spreaderDoubt:m.synthetic&&clear?'Simulation only. This result is excluded from field records.':m.burst&&!clear&&!hand&&gate==='incomplete'?'An image failed the checks. Open the three-frame details and retake.':m.altered?'Adjusted guides are for inspection only. Rescan to check the original photo.':info[1];
+ let message=hand?'Calculated from four manually entered diameters.'+(bySpreader?' '+spreaderGap(bySpreader,mean):''):range?sandWords(m):clear&&bySpreader?spreaderDoubt:m.synthetic&&clear?'Simulation only. This result is excluded from field records.':m.burst&&!clear&&!hand&&gate==='incomplete'?'An image failed the checks. Open the three-frame details and retake.':m.altered?'Adjusted guides are for inspection only. Rescan to check the original photo.':info[1];
  $('alert').innerHTML=icon(clear?'info':'warn')+'<span>'+message+'</span>';
  $('alert').classList.toggle('clear',clear);
  $('alert').onclick=()=>plain?typeDiameters(true):hand||clear?showCalculation():m.altered?$('auto').click():m.burst&&gate!=='spacing'?showBurst():m.frame?.spreader?showScale():openFrame();
@@ -82,7 +81,7 @@ function paintResult(){
 }
 function showCalculation(){
  const v=values(m);
- modal('Calculation & checks','<div class="eq">D = (D1 + D2 + D3 + D4) / 4<br>MTD = 4,000 × volume (mL) / (π × D²)<br><b>'+(v.depth?format(v.mean,2)+' mm mean · '+m.vol+' mL · '+format(v.depth,2)+' mm depth':'No depth released')+'</b></div><p>'+esc(v.hand?'Four independent entries were used.':whyNot(m,v.gate)[1])+'</p>'+(m.frame?.valid?'<p>'+(m.frame.compact?'Difference in apparent target size ':'Largest midpoint discrepancy ')+format(m.frame.residual,2)+' mm. This only checks the frame geometry. It does not establish overall measurement accuracy.</p>':'')+'<p>For field evaluation, pair photo results with independent reference measurements. Use the method specified by your project for acceptance.</p>')
+ modal('Calculation & checks','<div class="eq">D = (D1 + D2 + D3 + D4) / 4<br>MTD = 4,000 × volume (mL) / (π × D²)<br><b>'+(v.depth?format(v.mean,2)+' mm mean · '+m.vol+' mL · '+depthText(m)+' depth':'No depth released')+'</b></div>'+(sandWords(m)?'<p>'+sandWords(m)+'</p>':'')+'<p>'+esc(v.hand?'Four independent entries were used.':whyNot(m,v.gate)[1])+'</p>'+(m.frame?.valid?'<p>'+(m.frame.compact?'Difference in apparent target size ':'Largest midpoint discrepancy ')+format(m.frame.residual,2)+' mm. This only checks the frame geometry. It does not establish overall measurement accuracy.</p>':'')+'<p>For field evaluation, pair photo results with independent reference measurements. Use the method specified by your project for acceptance.</p>')
 }
 function inspectAxis(id){
  active=id;hidden=false;update();
@@ -183,7 +182,7 @@ function stationUpdate(){
  buttons.forEach(b=>{
  let record=rows.find(r=>r.m.position===b.dataset.position&&values(r.m).depth);
  b.classList.toggle('logged',!!record);
- b.dataset.result=record?format(values(record.m).depth,2):'';
+ b.dataset.result=record?(sandEstimate(record.m)?'≈':'')+format(values(record.m).depth,2):'';
  b.setAttribute('aria-pressed',b.classList.contains('sel'));
  if(record)count++
  });
@@ -210,7 +209,7 @@ async function saveRecord(){
  if(!(m.vol>0&&m.vol<=1000))return toast('Check the sand volume.');
  const missing=[!m.position&&'position',!$('road').value.trim()&&'road',!$('date').value&&'time',!$('tester').value.trim()&&'tester',!m.gps&&'GPS',!$('chain').value&&!m.route&&'chainage'].filter(Boolean);
  const repeated=stationRows().some(r=>r.m.position===m.position&&r.id!==recordId);
- modal(hasDepth?'Save test':'Save a retake reminder','<p>'+esc($('job').textContent)+'</p><p>'+esc(toolText(m.tool))+' · Test volume '+m.vol+' mL</p><div class="eq">'+(hasDepth?'<b>'+format(v.depth,2)+' mm</b> · '+(v.hand?'Manual diameters':'Experimental photo result')+'<br>'+v.ds.map(x=>format(x)).join(' / ')+' mm':'Depth withheld. This photo stays in Retakes and is excluded from the readings CSV.')+'</div><div id="stoneSave">'+($('stone').value?'<span>Existing road stone <b>'+esc(stoneText($('stone').value))+'</b></span><button class="textBtn" id="stoneOther">Change</button>':'<p>Existing road stone, mm</p>'+stoneButtons())+'</div>'+(hasDepth?'<button type="button" class="stoneRow" id="guideSave">'+guideResult(guideNow())+'</button>':'')+(repeated?'<p>This position already has a record. Saving adds a separate test.</p>':'')+(missing.length?'<p>Missing '+missing.join(', ')+'.</p>':hasDepth?'<p><label><input type="checkbox" id="checked"> I checked all four measurements and the location in the field.</label></p>':'')+'<div class="actions"><button class="btn dark" id="saveNow">'+(hasDepth?'Save test':'Save draft')+'</button>'+(hasDepth&&m.position&&$('road').value&&($('chain').value||m.route)?'<button class="btn primary" id="saveNext">Save & next</button>':'')+'<button class="btn" id="revisit">Edit details</button></div>');
+ modal(hasDepth?'Save test':'Save a retake reminder','<p>'+esc($('job').textContent)+'</p><p>'+esc(toolText(m.tool))+' · Test volume '+m.vol+' mL</p><div class="eq">'+(hasDepth?'<b>'+depthText(m)+'</b> · '+(v.hand?'Manual diameters':sandWords(m)||'Experimental photo result')+'<br>'+v.ds.map(x=>format(x)).join(' / ')+' mm':'Depth withheld. This photo stays in Retakes and is excluded from the readings CSV.')+'</div><div id="stoneSave">'+($('stone').value?'<span>Existing road stone <b>'+esc(stoneText($('stone').value))+'</b></span><button class="textBtn" id="stoneOther">Change</button>':'<p>Existing road stone, mm</p>'+stoneButtons())+'</div>'+(hasDepth?'<button type="button" class="stoneRow" id="guideSave">'+guideResult(guideNow())+'</button>':'')+(repeated?'<p>This position already has a record. Saving adds a separate test.</p>':'')+(missing.length?'<p>Missing '+missing.join(', ')+'.</p>':hasDepth?'<p><label><input type="checkbox" id="checked"> I checked all four measurements and the location in the field.</label></p>':'')+'<div class="actions"><button class="btn dark" id="saveNow">'+(hasDepth?'Save test':'Save draft')+'</button>'+(hasDepth&&m.position&&$('road').value&&($('chain').value||m.route)?'<button class="btn primary" id="saveNext">Save & next</button>':'')+'<button class="btn" id="revisit">Edit details</button></div>');
  const checked=()=>!!$('checked')?.checked,again=was=>{saveRecord();if(was&&$('checked'))$('checked').checked=true};
  $('body').querySelectorAll('[data-stone]').forEach(b=>b.onclick=()=>{const was=checked();stoneSet(b.dataset.stone);again(was)});
  on('stoneOther',()=>{const was=checked();stonePick(()=>again(was),!$('stone').value)});

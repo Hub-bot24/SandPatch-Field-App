@@ -8,11 +8,11 @@ function burstSample(scan) {
  const ds = T && scan.good && !scan.weak.length ?
   scan.axes.map(([a,b]) => dist(T(a),T(b))) : null;
  const ok = ds?.length === 4 && ds.every(d => Number.isFinite(d) && d>0);
- return { ds:ok?ds:null, compact:!!scan.frame.compact, mixed:scan.mixed,
-  reason:!scan.frame.valid?scan.frame.issue:!scan.good?(scan.cut?'cut':scan.small?'small':scan.damp&&!scan.weak.length?'damp':scan.glare?'bright':'shape'):!ok?'edge':'ok',
+ return { ds:ok?ds:null, compact:!!scan.frame.compact, mixed:scan.mixed,...(scan.shade?{shade:scan.shade}:{}),
+  reason:!scan.frame.valid?scan.frame.issue:!scan.good?(scan.cut?'cut':scan.small?'small':scan.glare?'bright':'shape'):!ok?'edge':'ok',
   weak:scan.weak, ...(scan.over?.length?{over:scan.over}:{}), residual:scan.frame.residual, ...(scan.burnt?{burnt:scan.burnt}:{}),
   // What the camera saw, kept with the test to explain a reading later.
-  ...(scan.road!==undefined?{road:scan.road}:{}), ...(scan.frame.tube?{tube:scan.frame.tube,view:+scan.frame.view.toFixed(1),height:Math.round(scan.frame.distance),fit:+scan.frame.rms.toFixed(3)}:{}), ...(scan.frame.whole?{whole:scan.frame.whole,view:+scan.frame.view.toFixed(1),height:Math.round(scan.frame.distance)}:{}), ...(scan.frame.sandy?{sandy:scan.frame.sandy}:{}), ...(scan.frame.lens?{lens:scan.frame.lens}:{}),
+  ...(scan.road!==undefined?{road:scan.road}:{}), ...(scan.frame.tube?{tube:scan.frame.tube,view:+scan.frame.view.toFixed(1),height:Math.round(scan.frame.distance),fit:+scan.frame.rms.toFixed(3)}:{}), ...(scan.frame.whole?{whole:scan.frame.whole,view:+scan.frame.view.toFixed(1),height:Math.round(scan.frame.distance)}:{}), ...(scan.frame.sandy?{sandy:scan.frame.sandy}:{}), ...(scan.frame.floor!==undefined?{floor:scan.frame.floor}:{}), ...(scan.frame.marks!==undefined?{marks:scan.frame.marks}:{}), ...(scan.frame.lens?{lens:scan.frame.lens}:{}),
   ...(ok&&scan.ring?{ring:scan.ring}:{}) };
 }
 // How far two outlines are apart in size and shape, as a share of the size,
@@ -86,8 +86,10 @@ function compareBurst(rows,volume) {
  const spread=columns.map(range);
  const depths=rows.map(r=>4000*volume/(Math.PI*(r.ds.reduce((a,b)=>a+b)/4)**2)),depthRange=range(depths);
  const diameters=columns.map(med);
- // On a very wide patch the same share is more millimetres.
- const ok=spread.every((v,i)=>v<=Math.max(MAX_AXIS_RANGE_MM,.01*diameters[i])) && depthRange<=Math.max(MAX_DEPTH_RANGE_MM,MAX_DEPTH_RANGE*med(depths));
+ // On a very wide patch the same share is more millimetres. Where blown sand was
+ // taken off the edge can't be placed as sharply; the depths still have to agree.
+ const share=rows.some(r=>r.shade?.film)||sandRanges(rows)?.02:.01;
+ const ok=spread.every((v,i)=>v<=Math.max(MAX_AXIS_RANGE_MM,share*diameters[i])) && depthRange<=Math.max(MAX_DEPTH_RANGE_MM,MAX_DEPTH_RANGE*med(depths));
  return {ok,reason:ok?'ok':'disagree',spread,depthRange,diameters:ok?diameters:null};
 }
 // Recover contrast locally without turning clipped areas into invented edges.
@@ -133,11 +135,15 @@ function sandAlone(data,w,h){
 }
 // `tool.whole`: this photo was refused because of the spreader. Look for it once
 // more as one whole, and read the sand from where it stands if that is certain.
+// If not, sand may have broken up the outline of the base, and the top of the
+// tube alone sets the size.
 function analyseBurstFrame(data,w,h,tool=null){
  if(tool?.whole){
   const given=wholeFit(linearGray(data,w,h),w,h,{...spreaderDefaults,...Object.fromEntries(Object.entries(tool).filter(([k,v])=>v>0))}),sure=given.score>=wholeLimits.score&&given.view<=wholeLimits.view;
-  if(!sure)return {scan:null,sample:{ds:null,reason:given.score>=wholeLimits.score?'angle':'skipped',whole:+given.score.toFixed(2),...(sandAlone(data,w,h)?{alone:true}:{})}};
-  tool={...tool,whole:0,given}
+  const left=()=>{const own=analyseBurstFrame(data,w,h,{...tool,whole:0,byTube:1});return own.scan?.frame.byTube?own:null};
+  if(!sure)return left()||{scan:null,sample:{ds:null,reason:given.score>=wholeLimits.score?'angle':'skipped',whole:+given.score.toFixed(2),...(sandAlone(data,w,h)?{alone:true}:{})}};
+  const whole=analyseBurstFrame(data,w,h,{...tool,whole:0,given});
+  return whole.scan.frame.valid?whole:left()||whole
  }
  let scan=measurePhoto(data,w,h,'auto',true,tool);
  let sample=burstSample(scan);

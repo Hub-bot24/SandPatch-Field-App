@@ -15,7 +15,7 @@
 //     light. In the stored photo values, blur moves a half-way edge towards
 //     the dark side, which makes the base read small and the sand read big.
 const spreaderDefaults={pad:75.1,disc:75.1,base:8.4,height:74,tube:34.2};
-const spreaderLimits={view:10,aim:6,rms:.16,half:.09,loose:.12,rim:.9,refit:.12,metal:225,support:.45,gap:130,minRadius:45,hole:.86,sandyOnly:.07,near:.03,faint:.06,usual:.07,stated:[.9,1.13],unstated:[.88,1.25],slight:.025,tubeLow:.962,rough:.07,clear:.47,tubeSeen:.28,lens:.601};
+const spreaderLimits={discSeen:.47,view:10,aim:6,rms:.16,half:.09,loose:.12,rim:.9,refit:.12,metal:225,support:.45,gap:130,minRadius:45,hole:.86,sandyLeast:.92,sandyMost:1.12,ringSeen:.41,faintest:.38,near:.03,faint:.06,usual:.07,stated:[.9,1.13],unstated:[.88,1.25],slight:.025,sand:.006,sandAtMost:.022,sandLearnt:[.015,.018],tubeLow:.962,rough:.07,clear:.47,tubeSeen:.28,lens:.601};
 const LINEAR=(()=>{const t=new Float32Array(256);for(let i=0;i<256;i++)t[i]=255*Math.pow(i/255,2.2);return t})();
 function linearGray(data,w,h){
  const g=new Float32Array(w*h);
@@ -354,23 +354,42 @@ function tubeSize(lin,w,h,rim,R,low=0){
 // The size the tube has against the base for a view `v` times the one assumed.
 const tubeAt=(v,D,height)=>v*(D-height)/(v*D-height);
 // In sun the tube throws a dark band across the sand, pointing away from the
-// sun. Returns its direction in radians, or null when there is none.
-function shadowSide(at,e){
+// sun. So do an arm or a phone in the way. Returns the bands, longest first.
+function shadowBands(at,e){
  const n=72,level=[];
  for(let j=0;j<n;j++){
   const t=j*2*Math.PI/n,ux=Math.cos(t),uy=Math.sin(t),v=[];
   for(let k=1.16;k<=1.46;k+=.03){const x=at(e.cx+ux*e.major*k,e.cy+uy*e.major*k);if(x===x)v.push(x)}
   level.push(v.length>5?med(v):NaN)
  }
- const seen=level.filter(v=>v===v);if(seen.length<n*.8)return null;
+ const seen=level.filter(v=>v===v);if(seen.length<n*.8)return [];
  const usual=med(seen),dark=level.map(v=>v<usual*.45);
- // Longest run of dark directions, which must be a band and not a half.
- let best=0,at0=-1;
- for(let j=0;j<n;j++){if(!dark[j]||dark[(j+n-1)%n])continue;let len=0;while(len<n&&dark[(j+len)%n])len++;if(len>best){best=len;at0=j}}
- if(best<3||best>18)return null;
- return (at0+(best-1)/2)*2*Math.PI/n
+ // Every run of dark directions. A band is 15 to 90 degrees wide, and the
+ // longest run has to be one, or the tube's own shadow is not known.
+ const runs=[];
+ for(let j=0;j<n;j++){if(!dark[j]||dark[(j+n-1)%n])continue;let len=0;while(len<n&&dark[(j+len)%n])len++;runs.push([len,(j+(len-1)/2)*2*Math.PI/n])}
+ runs.sort((a,b)=>b[0]-a[0]);
+ return runs.filter(r=>r[0]>=3&&r[0]<=18).map(r=>({side:r[1],longest:r===runs[0]}))
 }
+const shadowSide=(at,e)=>shadowBands(at,e).find(b=>b.longest)?.side??null;
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],norm=a=>hypot(...a);
+// The lens to go by on a phone whose own is learnt, when a clean base would mean
+// `view` times that. A little less can be the lens. Well below it is sand on the
+// rim that makes the base look small. Being 4% out in the lens moves the size by
+// only 1%. `broken`: the outline of the base is broken up and says next to
+// nothing about the lens.
+function viewUsed(view,broken=false){
+ if(broken)return 1+clamp(.15*(view-1),-.015,.015);
+ return view>=.99?view:.99-(view>.95?(.99-view)*.2:0)
+}
+// Where the base is, `D` mm away for the lens expected, when the top of its tube
+// looks `size` times what that distance gives. `view` is the lens a clean base
+// would mean, `seen` the lens to go by and `small` how much of its true width the
+// base shows.
+function byTubeTop(D,size,height,broken){
+ const low=height+D*(size-1),view=low>0?height*size/low:9,seen=viewUsed(view,broken),k=(height+seen*(D-height)/size)/D;
+ return {view,seen,small:k/seen}
+}
 // Which way the base faces, from where the top of the tube is seen. The top
 // sits `rise` mm from the disc centre P along the direction being solved for.
 function facing(P,ray,rise){
@@ -379,7 +398,7 @@ function facing(P,ray,rise){
  const t=(dp-Math.sqrt(disc))/dd;
  return ray.map((v,i)=>(t*v-P[i])/rise)
 }
-function spreaderPose(steps,rim,e,w,h,dims,rays,shade=null,lens=null){
+function spreaderPose(steps,rim,e,w,h,dims,rays,shade=null,lens=null,tight=0){
  const f=spreaderLimits.lens*(dims.lens||1)*hypot(w,h),ox=w/2,oy=h/2;
  const rTop=(dims.disc||dims.pad)/2,rPad=dims.pad/2,base=dims.base,rise=dims.height;
  const rayOf=(x,y)=>[(x-ox)/f,(y-oy)/f,1],rimRay=rayOf(rim.x,rim.y);
@@ -429,10 +448,10 @@ function spreaderPose(steps,rim,e,w,h,dims,rays,shade=null,lens=null){
   // One step per ray: the one nearest the model.
   const nearest=new Map();
   for(const s of steps){const r=off(P,n,s[0],s[1]),old=nearest.get(s[3]);if(!old||Math.abs(r)<Math.abs(old[1]))nearest.set(s[3],[s,r])}
-  const all=[...nearest.values()],spread=med(all.map(a=>Math.abs(a[1]))),tol=Math.min(.9,Math.max(.22,2.5*1.48*spread))*(round<3?1.6:1);
+  const all=[...nearest.values()],spread=med(all.map(a=>Math.abs(a[1]))),tol=Math.min(.9,Math.max(.22,2.5*1.48*spread))*(round<3?1.6:1),most=tight&&round?tight*(round<2?2:1):9;
   // Sand lying on the disc can only make the outline look smaller, so steps
   // inside the model are dropped sooner than steps outside it.
-  const keep=all.filter(a=>a[1]<tol&&a[1]>-tol*(round<1?1:round<2?.7:.5));
+  const keep=all.filter(a=>a[1]<Math.min(tol,most)&&a[1]>-Math.min(tol*(round<1?1:round<2?.7:.5),most));
   if(keep.length<rays*(shade!==null?.2:.3))return {issue:'outline'};
   use=keep.map(a=>a[0]);rms=Math.sqrt(keep.reduce((s,a)=>s+a[1]*a[1],0)/keep.length)
  }
@@ -452,7 +471,7 @@ function spreaderFrame(data,w,h,dims){
  const fail=(issue,extra)=>({valid:false,spreader:true,count:0,points:[],issue,...extra});
  // The tube is read in the photo as taken: evening out the light flattens
  // the little contrast the metal has in shade.
- const raw=linearGray(data,w,h),lit=relight(data,w,h);if(lit)data=lit.data;
+ const taken=data,raw=linearGray(data,w,h),lit=relight(data,w,h);if(lit)data=lit.data;
  const rays=240;
  // If none passes, the reason given is that of the widest one, except that
  // an outline that was read and only leans too far comes first: the phone
@@ -464,7 +483,7 @@ function spreaderFrame(data,w,h,dims){
  // The size of the tube's top against what the base says. A lens draws a ring
  // bigger away from the middle of the picture: 5% at 15 degrees.
  const tubeOf=({pose,rim})=>{const q=hypot(rim.x-w/2,rim.y-h/2)/pose.f;return tubeSize(raw,w,h,rim,pose.f*dims.tube/2/(pose.distance-dims.height)*(1+q*q)**.75,tubeAt(1.3,pose.distance,dims.height))};
- const rings=[],rims=[],leaning=[];
+ const rings=[],rims=[],leaning=[],pairs=[];
  const search=(lin,seeds=spreaderCandidates(lin,w,h))=>{
  const at=sampler(lin,w,h),tried=[];
  for(const [cx,cy,r0] of seeds){
@@ -491,14 +510,33 @@ function spreaderFrame(data,w,h,dims){
    rims.push({e,rim})
   }
   if(!rim){note('noTube');continue}
-  const shade=shadowSide(at,e);let pose=spreaderPose(steps,rim,e,w,h,dims,rays,shade);
-  if(shade===null&&!pose.issue&&pose.rms>spreaderLimits.refit){
-   // High sun: no band from the tube, but the base still throws a thin
-   // shadow on one side. Fit the base and its shadow together.
-   for(let j=0;j<8;j++){
-    const t=j*Math.PI/4,alt=spreaderPose(steps,rim,e,w,h,dims,rays,null,[2.5*Math.cos(t),2.5*Math.sin(t)]);
+  pairs.push({e,rim,point});
+  const bands=shadowBands(at,e),fit=(side,shift=null,tight=0)=>spreaderPose(steps,rim,e,w,h,dims,rays,side,shift,tight);
+  // High sun: no band from the tube, but the base still throws a thin shadow
+  // on one side. Fit the base and its shadow together.
+  const whole=()=>{
+   let pose=fit(null);
+   if(!pose.issue&&pose.rms>spreaderLimits.refit)for(let j=0;j<8;j++){
+    const t=j*Math.PI/4,alt=fit(null,[2.5*Math.cos(t),2.5*Math.sin(t)]);
     if(!alt.issue&&alt.shift<6&&alt.rms<pose.rms)pose=alt
    }
+   return pose
+  };
+  let shade=bands.find(b=>b.longest)?.side??null,pose=shade===null?whole():fit(shade);
+  // With two bands the tube's is the one that leaves the cleaner half to read:
+  // the other half holds the base's own shadow.
+  if(shade!==null&&!pose.issue&&pose.rms<=spreaderLimits.half)for(const b of bands){
+   if(b.longest)continue;
+   const alt=fit(b.side);if(!alt.issue&&alt.support>=.6&&alt.rms<pose.rms*.95){pose=alt;shade=b.side}
+  }
+  // The band may be the shadow of an arm or the phone and not the tube's. The
+  // half left to read then holds the tube's shadow and fits badly. The other
+  // bands are tried, and the whole ring, which has to fit cleanly. Such a fit
+  // counts only when nothing passes by the longest band.
+  if(bands.length&&(pose.issue||pose.rms>spreaderLimits.half))for(const side of [null,...bands.map(b=>b.side)]){
+   if(side===shade)continue;
+   const alt=side===null?whole():fit(side,null,.2);
+   if(!alt.issue&&alt.rms<=spreaderLimits.rough&&alt.support>=.6&&alt.gap<=(side===null?60:200)){pose=alt;pose.other=true;shade=side??bands.find(b=>b.side!==shade)?.side??null;break}
   }
   if(pose.issue){note(pose.issue);continue}
   const info={shadow:shade,view:pose.view,rms:pose.rms,support:pose.support,gap:pose.gap,distance:pose.distance,outline:e.major,rim:[rim.x,rim.y]};
@@ -512,15 +550,65 @@ function spreaderFrame(data,w,h,dims){
   if(pose.view>spreaderLimits.view){if(pose.rms<spreaderLimits.loose&&pose.gap<=60)leaning.push(e);note('angle',info);continue}
   // A poor fit on a leaning view is put down to the lean first.
   if(pose.rms>spreaderLimits.rms||pose.support<spreaderLimits.support||pose.gap>(pose.shaded?230:spreaderLimits.gap)){note(pose.view>spreaderLimits.aim?'angle':'outline',info);continue}
-  if(!best||e.major>best.e.major)best={e,pose,info,point,rim};
+  if(!best||(pose.other?best.pose.other&&e.major>best.e.major:best.pose.other||e.major>best.e.major))best={e,pose,info,point,rim};
   // A clean outline with the tube's top above it in the right proportion can
   // only be the base, so nothing else needs to be looked at.
-  if(best.e===e&&pose.rms<=spreaderLimits.rough&&pose.gap<=60){
+  if(best.e===e&&!pose.other&&pose.rms<=spreaderLimits.rough&&pose.gap<=60){
    best.tube=tubeOf(best);
    if(best.tube.score>=spreaderLimits.clear&&Math.abs(best.tube.size-1)<=spreaderLimits.near){sure=true;return}
   }
  }
  };
+ // Takes the size from the top of the tube, the base only giving the middle.
+ const setByTube=(pose,info,rim,size,broken)=>{
+  const {seen,small:shown}=byTubeTop(pose.distance,size,dims.height,broken),f=pose.f*seen;
+  // Under 1.5% it can as well be the lens of a clean photo: the middle of the two
+  // sizes is then never more than .8% out.
+  const small=shown<.985?shown:(1+shown)/2,k=small*seen,P=[pose.P[0]*small,pose.P[1]*small,pose.P[2]*k],n=facing(P,[(rim.x-w/2)/f,(rim.y-h/2)/f,1],dims.height);
+  if(!n)return false;
+  pose.f=f;pose.P=P;pose.n=n;info.distance=norm(P);info.view=pose.view=Math.acos(clamp(-dot(n,P)/norm(P),-1,1))*180/Math.PI;pose.small=small;
+  if(small<.985)info.sandy=+(1/small).toFixed(3);
+  return true
+ };
+ // What the floor of the tube says about the size, for a base that stands as in
+ // `pose` and a ring of `ring` pixels at the top of the tube: by how much the
+ // photo's scale is off, null when it can't be seen for certain.
+ // The marks on the disc come first, being the more exact, see marks.js.
+ let doubt=false;
+ const byFloor=(pose,rim,ring)=>{
+  const D=pose.distance,H=dims.height,L=floorLimits,size=ring/(pose.f*dims.tube/2/(D-H)),small=(H+(D-H)/size)/D;
+  // A shadow on the disc can make them fit at a wrong scale. The top of the tube
+  // then doesn't agree, and they say nothing.
+  let marks=markScale(taken,w,h,pose.P,pose.n,pose.f);
+  if(marks&&1/marks.scale-1/small>markLimits.above[dims.trust||0])marks=null;
+  if(marks?.sure){const off=1/marks.scale-1;return {alone:off,off,size,marks:true,middle:marks.middle}}
+  const seen=floorSize(raw,w,h,pose.P,pose.n,pose.f,rim,ring*wholeLimits.hole,L.radius/small);
+  let found=null;
+  if(seen&&seen.gap>=L.gap&&seen.score>=L.score){
+   // The top of the tube is a rougher guide, but it has to be near. A shadow over
+   // the tube can pass for a floor 3 to 4% too wide. No lens a phone has leaves the
+   // top that far below the floor, so then the floor says nothing.
+   const off=seen.radius/L.radius-1,top=1/small-1;
+   // Where the top says more sand than the floor, a lens stated too long does the
+   // same: the more it does, the less it counts.
+   const part=L.top[dims.trust||0]*(dims.trust===1?clamp(1-(top-off)/L.lean,0,1):1);
+   if(off>=L.under&&Math.abs(off-top)<=L.apart&&off-top<=L.above[dims.trust||0])found={alone:off,off:(1-part)*off+part*top,size}
+  }
+  if(marks?.score>=markLimits.fair&&1/(1+(found?Math.max(0,share(found)):0))-marks.scale>markLimits.doubt)doubt=true;
+  return found
+ };
+ // Sand on the rim: the scale is `off` larger than the base shows. The top of the
+ // tube then tells the lens, within what phones have.
+ const setByFloor=(pose,info,rim,{size,middle},off)=>{
+  const at=middle||pose.P,small=1/(1+off),D=pose.distance,H=dims.height,low=small*D-(D-H)/size,seen=clamp(low>0?H/low:9,...(dims.trust?[.95,1.05]:[.9,1.12]));
+  const f=pose.f*seen,P=[at[0]*small,at[1]*small,at[2]*small*seen],n=facing(P,[(rim.x-w/2)/f,(rim.y-h/2)/f,1],H);
+  if(!n)return false;
+  pose.f=f;pose.P=P;pose.n=n;pose.distance=info.distance=norm(P);info.view=pose.view=Math.acos(clamp(-dot(n,P)/norm(P),-1,1))*180/Math.PI;
+  pose.small=(pose.small||1)*small;info.sandy=+(1/pose.small).toFixed(3);
+  return true
+ };
+ // A small difference is the noise of the reading: from `sure` on it counts whole.
+ const share=({off,marks})=>{const [none,all]=marks?markLimits.sand:floorLimits.sure[dims.trust||0];return off*clamp((off-none)/(all-none),0,1)};
  if(given){
   const {P,n,f,view,distance,point,rim,score}=given,major=f*(dims.disc||dims.pad)/2/distance;
   if(Math.min(point[0],point[1],w-point[0],h-point[1])<major*1.3)return fail('offCentre');
@@ -530,11 +618,24 @@ function spreaderFrame(data,w,h,dims){
   best.info.tube=[+tube.size.toFixed(3),+tube.score.toFixed(2)];best.info.lens=+given.lens.toFixed(3);
   // On a lean the ring is no circle and comes out a little small.
   const [least,most]=wholeLimits.lens,wide=given.lens/(dims.lens||1);let sound=tube.size<=1+spreaderLimits.near&&tube.size>=.945&&(dims.trust>1||wide>=least&&wide<=most);
-  // A wider lens than expected can also be sand on the rim. Then the outline
-  // by itself has to be clean, and as large as the whole says.
-  if(sound&&wide<wholeLimits.wide&&!(dims.trust>1)){
-   const at=sampler(raw,w,h),steps=outlineSteps(at,...point,major,rays),e=roughOutline(steps,...point,major,rays),pose=e&&spreaderPose(steps,rim,e,w,h,{...dims,lens:given.lens},rays,shadowSide(at,e));
-   sound=!!pose&&!pose.issue&&pose.rms<=spreaderLimits.half&&Math.abs(pose.distance/distance-1)<.02
+  // A wider lens than expected can also be sand on the rim, and is refused. Once
+  // the lens is known the top of the tube sets the size, seen here as it would be
+  // with that lens.
+  const D1=D/wide,size=wide*Math.max(1,tube.size)*(D1-dims.height)/(D-dims.height),at=byTubeTop(D1,size,dims.height);
+  // The rings then have to agree better: 2.5% small is the lean, 4.5% a wrong fit.
+  if(dims.trust>1&&at.seen>at.view){
+   const own={...best.pose,f:f/wide,distance:D1,P:[P[0],P[1],P[2]/wide]};
+   sound=tube.size>=wholeLimits.tube&&size<=spreaderLimits.sandyMost&&at.view>0&&tube.score>=spreaderLimits.ringSeen&&setByTube(own,best.info,rim,size)&&own.view<=wholeLimits.view;if(sound)best.pose=own
+  }
+  // The floor of the tube tells sand from a wider lens, whatever the lens is.
+  const flat=[P[0],P[1],P[2]/wide],own={...best.pose,f:f/wide,distance:norm(flat),P:flat};
+  const floor=tube.size>=.945&&tube.score>=spreaderLimits.ringSeen?byFloor(own,rim,tube.size*f*dims.tube/2/(D-dims.height)):null;
+  if(floor){
+   const off=share(floor);best.info[floor.marks?'marks':'floor']=+floor.off.toFixed(3);
+   if(off>0){
+    delete best.info.lens;
+    sound=setByFloor(own,best.info,rim,floor,off)&&own.view<=wholeLimits.view;if(sound)best.pose=own
+   }else if(tube.size<=1+spreaderLimits.near)sound=true
   }
   if(!sound)return fail('outline',{points:[point],...best.info})
  }else{
@@ -557,52 +658,98 @@ function spreaderFrame(data,w,h,dims){
   if(seeds.length)search(raw,seeds)
  }
  }
+ // Sand on the rim can leave no outline that fits. The top of the tube is still
+ // clean, so with a ring that is surely the tube standing in a wider one, the
+ // tube gives the size and the wider ring only the middle and the lean.
+ const byTube=()=>{
+  if(given)return null;
+  const f=spreaderLimits.lens*(dims.lens||1)*hypot(w,h),R=(dims.disc||dims.pad)/2,L=spreaderLimits,seenPairs=[];let own=null,spare=null;
+  // The best covered ring first.
+  for(const {e,rim,point} of pairs.sort((a,b)=>b.e.rays-a.e.rays)){
+   if(e.rays<rays*.33||seenPairs.some(o=>hypot(o.point[0]-point[0],o.point[1]-point[1])<2&&Math.abs(o.e.major-e.major)<2))continue;
+   seenPairs.push({e,point});
+   const Z=f*R/e.major,P=[(e.cx-w/2)/f*Z,(e.cy-h/2)/f*Z,Z],distance=norm(P),pose={P,f,distance,rms:0,support:e.rays/rays,gap:0},tube=tubeOf({pose,rim});
+   if(tube.score<(rim.support>=L.rim?L.ringSeen:L.clear)||tube.size<L.sandyLeast||tube.size>L.sandyMost){if(tube.score>=L.faintest)spare||={e,rim,point,pose,tube};continue}
+   if(own&&tube.score<own.tube.score+.05)continue;
+   own={e,rim,point,pose,tube}
+  }
+  // The marks on the disc make up for a poor ring, and for a lens not learnt yet.
+  const poor=!own;own||=spare;if(!own)return null;
+  // An outline this broken is sand, not the lens, so the lens is taken as known.
+  const {e,rim,point,pose,tube}=own,info={shadow:null,rms:0,support:pose.support,gap:0,outline:e.major,rim:[rim.x,rim.y],tube:[+tube.size.toFixed(3),+tube.score.toFixed(2)],byTube:1};
+  const ring=tube.size*pose.f*dims.tube/2/(pose.distance-dims.height);
+  if(!setByTube(pose,info,rim,tube.size,true))return null;
+  pose.distance=info.distance;
+  let floor=byFloor(pose,rim,ring);
+  if((poor||!(dims.trust>1))&&!floor?.marks)return null;
+  // A ring too small for the outline round it is not to be trusted without marks.
+  if(!floor?.marks&&tube.size<L.tubeLow)return null;
+  // A torn outline puts the middle and the lean off as well: once more from there.
+  if(floor?.marks){
+   if(!setByFloor(pose,info,rim,floor,floor.off))return null;
+   const again=byFloor(pose,rim,ring);if(!again?.marks)return null;floor=again
+  }
+  if(floor){
+   info[floor.marks?'marks':'floor']=+floor.off.toFixed(3);
+   if(!floor.marks&&Math.abs(floor.alone)>floorLimits.loose[1]||!setByFloor(pose,info,rim,floor,floor.marks?floor.alone:Math.min(floor.alone*floorLimits.loose[0],Math.max(0,tube.size-1))))return null
+  }
+  return pose.view<=L.view?{e,rim,point,pose,info,byTube:true}:null
+ };
+ let why=null;
  // A wider base seen at too much of a lean means the smaller ring is its tube.
- if(best&&leaning.some(e=>e.major>1.25*best.e.major&&hypot(e.cx-best.e.cx,e.cy-best.e.cy)<.6*e.major))return fail('angle',{points:[best.point],...best.info,rim:null});
+ if(best&&leaning.some(e=>e.major>1.25*best.e.major&&hypot(e.cx-best.e.cx,e.cy-best.e.cy)<.6*e.major))why=fail('angle',{points:[best.point],...best.info,rim:null});
  // A loose fit with a gap in it is not trusted: a small part of the tube and
  // its shadow can pass for the base and give a size half as wide again.
- if(best&&best.pose.rms>spreaderLimits.loose&&best.pose.gap>60)return fail('outline',{points:[best.point],...best.info});
- if(!best)return worst?worst.out:fail('noSpreader');
+ else if(best&&best.pose.rms>spreaderLimits.loose&&best.pose.gap>60)why=fail('outline',{points:[best.point],...best.info});
+ else if(!best)why=worst?worst.out:fail('noSpreader');
+ // Where glare hides the base, the tube can pass for it and the patch then
+ // reads half as wide again. It has no tube of its own standing on it.
+ else if(!given&&(best.tube||=tubeOf(best)).score<spreaderLimits.tubeSeen)why=fail('angle',{points:[best.point],...best.info,tube:[+best.tube.size.toFixed(3),+best.tube.score.toFixed(2)],rim:null});
+ if(why){best=dims.byTube?byTube():null;if(!best)return why}
  const {pose,info,point,rim}=best;
  // The base sets the size. The top of the tube, a known height above it, then
  // shows how wide the lens sees, so any phone will do and the photo need not say
  // which lens took it. `dims.lens` is the view to start from, 1 for a 26 mm
  // lens, and `dims.trust` how sure that is: 2 learnt from this phone's own saved
  // tests (see learntLens), 1 stated by the photo, otherwise a plain guess.
- // Sand on the rim makes the base look small and also changes the tube's
- // proportion to it, but it leaves the outline rough.
- if(!given){
-  const D=pose.distance,L=spreaderLimits,tube=best.tube||tubeOf(best);
+ // Sand on the rim makes the base look small too, see viewUsed.
+ if(!given&&!best.byTube){
+  const D=pose.distance,L=spreaderLimits,tube=best.tube;
   info.tube=[+tube.size.toFixed(3),+tube.score.toFixed(2)];
-  // Where glare hides the base, the tube can pass for it and the patch then
-  // reads half as wide again. It has no tube of its own standing on it.
-  if(tube.score<L.tubeSeen)return fail('angle',{points:[point],...info,rim:null});
   // The view this picture would have if there is no sand on the rim.
   const over=tube.size-1,view=dims.height+D*over>0?dims.height*tube.size/(dims.height+D*over):9,clear=tube.score>=L.clear&&view>.5;
   if(clear)info.lens=+(view*(dims.lens||1)).toFixed(3);
   const rough=pose.rms>L.rough;
-  if(!(dims.trust>1)||clear&&!rough&&Math.abs(view-1)<L.usual){
+  // The floor of the tube says whether there is sand, whatever the lens.
+  const floor=tube.score>=L.faintest&&tube.size>=.94&&tube.size<=L.sandyMost?byFloor(pose,rim,tube.size*pose.f*dims.tube/2/(D-dims.height)):null,sand=floor?share(floor):0;
+  if(floor)info[floor.marks?'marks':'floor']=+floor.off.toFixed(3);
+  // A base that looks small for its tube is a wider lens, or sand on its rim,
+  // and one photo can't always tell which. No sand lies on the tube's top,
+  // though, and a scale taken from there hardly minds the lens. That scale counts
+  // when this phone's lens is learnt from its own tests and the ring is well seen.
+  // Otherwise the photo is refused: 3 mm of sand reads 3% wide, and a photo that
+  // states its lens 1 mm wrong would read 2% small if it were taken for sand.
+  if(sand>0){
+   delete info.lens;
+   if(!setByFloor(pose,info,rim,floor,sand))return fail('outline',{points:[point],...info})
+  }else if(!floor&&(dims.trust>1?viewUsed(view)>view:over>(dims.trust===1?L.sand:L.sandAtMost))){
+   const ring=view>.5&&(clear||tube.score>=L.ringSeen&&rim.support>=L.rim?tube.size<=L.sandyMost:tube.score>=L.faintest&&over<=L.faint);
+   if(!(dims.trust>1)||!ring||!setByTube(pose,info,rim,tube.size)||!info.sandy&&over>L.sandLearnt[+clear])return fail('outline',{points:[point],...info});
+  }else if(!(dims.trust>1)||clear&&!rough&&Math.abs(view-1)<L.usual){
    // A rough outline or a faint tube settles nothing about the lens, so then
    // the view has to be near the one expected.
-   if(rough||!clear){if(Math.abs(over)>(rough?L.near:L.faint))return fail(clear?'outline':'zoom',{points:[point],...info})}
+   if(rough||!clear){if(!floor&&Math.abs(over)>(rough?L.near:L.faint))return fail(clear?'outline':'zoom',{points:[point],...info})}
    else{
     const [least,most]=dims.trust?L.stated:L.unstated;
     // From high up the tube is a small ring, and a third of a pixel on it is
     // already another lens. The patch hardly changes with that.
     const blur=.35/(pose.f*dims.tube/2/(D-dims.height));
-    if(tube.size>tubeAt(least,D,dims.height)+blur||tube.size<tubeAt(most,D,dims.height)-blur)return fail(view<1?'outline':'zoom',{points:[point],...info});
+    if(!floor&&(tube.size>tubeAt(least,D,dims.height)+blur||tube.size<tubeAt(most,D,dims.height)-blur))return fail(view<1?'outline':'zoom',{points:[point],...info});
     const seen=clamp(view,least,most),f=pose.f*seen,P=[pose.P[0],pose.P[1],pose.P[2]*seen],n=facing(P,[(rim.x-w/2)/f,(rim.y-h/2)/f,1],dims.height);
     if(n){pose.f=f;pose.P=P;pose.n=n;info.distance=norm(P);info.view=Math.acos(clamp(-dot(n,P)/norm(P),-1,1))*180/Math.PI}
    }
   }else{
-   if(tube.size<L.tubeLow)return fail('outline',{points:[point],...info});
-   const part=clamp((over-L.slight)/.015,0,1);
-   if(part){
-    const k=1+part*((dims.height+(D-dims.height)/tube.size)/D-1),P=pose.P.map(v=>v*k),n=facing(P,[(rim.x-w/2)/pose.f,(rim.y-h/2)/pose.f,1],dims.height);
-    // A faint ring can be the wrong one, so it neither corrects nor passes.
-    if(tube.score<L.clear||over>L.sandyOnly&&(tube.size>1.12||!n))return fail('outline',{points:[point],...info});
-    if(n){pose.P=P;pose.n=n;info.distance=D*k;info.sandy=+(1/k).toFixed(3)}
-   }
+   if(!floor&&(tube.size<L.tubeLow||over>L.slight))return fail('outline',{points:[point],...info})
   }
  }
  // Flat axes on the sand, lined up with the photo.
@@ -623,6 +770,8 @@ function spreaderFrame(data,w,h,dims){
   return false
  };
  const mm=dist(onSand(-50,0),onSand(50,0))/100;
+ if(doubt)return fail('outline',{points:[point],...info});
+ if(!given&&!best.byTube&&info.marks===undefined){info.disc=+discSeen(raw,w,h,P,n,f,e1,e2,(dims.disc||dims.pad)/2*(pose.small||1)).toFixed(2);if(info.disc<spreaderLimits.discSeen)return fail('outline',{points:[point],...info})}
  return {valid:true,spreader:true,count:1,points:[point],corners,residual:pose.rms,pixelsPerMM:mm,hidden,relit:lit?lit.data:null,shadeAt:lit?lit.shadeAt:null,shade:lit?lit.share:0,...info}
 }
 // What to tell the person holding the phone, from one frame of the live view.
@@ -654,7 +803,7 @@ function spreaderAim(data,w,h,dims){
 // than the outline alone when sand lies on the rim, so it never replaces a
 // reading. On photos with a known size, right fits scored 1.42 to 1.83 and
 // wrong ones up to 1.38.
-const wholeLimits={lens:[.88,1.2],wide:.965,score:1.45,view:15,tiny:200,small:360,middle:720,hole:.8626};
+const wholeLimits={lens:[.95,1.2],tube:.965,score:1.45,view:15,tiny:200,small:360,middle:720,hole:.8626};
 const circleOf=n=>Array.from({length:n},(_,i)=>[Math.cos(2*i*Math.PI/n),Math.sin(2*i*Math.PI/n)]),circle120=circleOf(120),circle40=circleOf(40);
 // A copy with the short side at `size`, each pixel the mean of what it covers.
 function shrunk(g,w,h,size){
@@ -792,4 +941,23 @@ function wholeFit(lin,w,h,dims){
  const p=end.x,P=p.slice(0,3),axis=axes(p[3],p[4]).n,top=P.map((v,i)=>v+dims.height*axis[i]),view=Math.acos(clamp(-dot(axis,P)/norm(P),-1,1))*180/Math.PI;
  const f=f0*(p[5]||1);
  return {P,n:axis,f,lens:(dims.lens||1)*(p[5]||1),score:-end.y,parts:parts(p,full,1.5),view,distance:norm(P),point:[f*P[0]/P[2]+w/2,f*P[1]/P[2]+h/2],rim:{x:f*top[0]/top[2]+w/2,y:f*top[1]/top[2]+h/2}}
+}
+// Share of the way round the metal disc at which its edge really is where the
+// pose puts it, .3 to .75 mm either side, in the photo as taken. A shadow lying
+// along the disc can pull the pose off with half the edge out of sight: then a
+// third or so is found, against more than half for a right one. (The idea of
+// counting the ring round the pose is from ChatGPT's third version.)
+function discSeen(gray,w,h,P,n,f,u,v,radius){
+ const px=sampler(gray,w,h),N=120;let seen=0;
+ for(let j=0;j<N;j++){
+  const c=Math.cos(2*Math.PI*j/N),s=Math.sin(2*Math.PI*j/N),d=[0,1,2].map(i=>u[i]*c+v[i]*s),b=P.map((q,i)=>q+radius*d[i]);
+  const x=w/2+f*b[0]/b[2],y=h/2+f*b[1]/b[2],ds=clamp(1.5*b[2]/f,.3,.75),at=t=>px(x+d[0]*t*f/b[2],y+d[1]*t*f/b[2]);
+  let peak=-1,pos=0,centre=0;
+  for(let k=-4;k<=4;k++){
+   const q=k*ds/3,a=at(q-ds),m=at(q+ds),g=Math.abs(m-a)/(a+m+1.5),val=Math.abs(m-a)*(1-.04*Math.abs(k));
+   if(!k)centre=g;if(val>peak){peak=val;pos=q}
+  }
+  if(centre>.14&&Math.abs(pos)<=ds)seen++
+ }
+ return seen/N
 }

@@ -15,7 +15,7 @@ const now=()=>{let d=new Date();return new Date(d.getTime()-d.getTimezoneOffset(
 const format=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—', cp=o=>JSON.parse(JSON.stringify(o)), show=p=>[(p[0]-view.x)*view.k+cw/2,(p[1]-view.y)*view.k+ch/2],source=p=>[clamp((p[0]-cw/2)/view.k+view.x,0,img.width),clamp((p[1]-ch/2)/view.k+view.y,0,img.height)];
 // Shown on the retake screen and kept with every photo, so a report from site
 // says which version it came from. Change it with every version put online.
-const APP_VERSION='28 Dec, 1';
+const APP_VERSION='28 Dec, 2';
 const persist=(k,v)=>{try{localStorage.setItem('trial:'+k,v)}catch{}},pref=k=>{try{return localStorage.getItem('trial:'+k)||''}catch{return ''}};
 function newState(name,sample){return {name,sample,vol:50,mm:100,manual:[null,null,null,null],tag:null,scale:null,ready:false,gps:null,position:'',lanes:2,centreLane:false,left:false,right:false,mixed:false,weak:[],axes:[],checked:false,mode:'auto',auto:false}}
 function snapshot(){historyStack.push(cp(m));if(historyStack.length>30)historyStack.shift();dirty=true;m.checked=false}
@@ -498,7 +498,7 @@ function draftOffer(){
 }
 on('save',()=>saveRecord());on('save2',()=>saveRecord());
 function filtered(){let q=$('query').value.toLowerCase();return records.filter(r=>passFilter(r)&&[r.id,r.m.position,r.m.tool?.name,r.m.tool?.mark,...Object.values(r.fields)].join(' ').toLowerCase().includes(q))}
-function status(r){return r.m.sample?'Example':!values(r.m).depth?'Retake':manualComplete(r.m)?'Manual':r.m.frame?.spreader?'Spreader · not proven':r.m.checked?'Field checked':'Photo · experimental'}
+function status(r){return r.m.sample?'Example':!values(r.m).depth?'Retake':manualComplete(r.m)?'Manual':sandEstimate(r.m)?'Estimate · blown sand':r.m.frame?.spreader?'Spreader · not proven':r.m.checked?'Field checked':'Photo · experimental'}
 let logShown=60,logTimer;
 function renderLog(){
  objectURLs.forEach(s=>URL.revokeObjectURL(s));objectURLs=[];
@@ -506,7 +506,7 @@ function renderLog(){
  rows=rows.slice(0,logShown);
  // Three-shot tests hold a small preview. Loading every full photo can crash the phone.
  $('rows').innerHTML=rows.map((r,i)=>{let url=r.m.burst?.rows?.[r.m.burst.pick]?.preview||'';if(!url){url=URL.createObjectURL(r.blob);objectURLs.push(url)}
- return '<article class="summary"><img alt="Patch" loading="lazy" decoding="async" src="'+esc(url)+'"><div><b>'+esc(r.fields.road||(r.m.sample?'Example photo':r.id))+'</b><p>'+esc([r.fields.lot,r.m.route?(r.m.route.chain===''?'Stop '+(r.m.route.station+1):'Planned CH'):r.fields.direction,r.m.tool?.name,r.m.tool?.mark?'No. '+r.m.tool.mark:'',r.fields.chain?'CH '+r.fields.chain:'',r.m.position,r.fields.stone?'Existing '+stoneText(r.fields.stone):'',(r.fields.date||'').replace('T',' ')].filter(Boolean).join(' · '))+'</p><span class="pill">'+status(r)+'</span></div><strong>'+format(values(r.m).depth,2)+' mm</strong><button class="btn" data-act="open" data-n="'+i+'">Open</button><button class="btn" data-act="print" data-n="'+i+'">Report</button><button class="delete" data-act="del" data-n="'+i+'">Delete</button></article>'}).join('')||'<p class="empty">'+(records.length?'No matching tests.':'Saved field tests will appear here.')+'</p>';
+ return '<article class="summary"><img alt="Patch" loading="lazy" decoding="async" src="'+esc(url)+'"><div><b>'+esc(r.fields.road||(r.m.sample?'Example photo':r.id))+'</b><p>'+esc([r.fields.lot,r.m.route?(r.m.route.chain===''?'Stop '+(r.m.route.station+1):'Planned CH'):r.fields.direction,r.m.tool?.name,r.m.tool?.mark?'No. '+r.m.tool.mark:'',r.fields.chain?'CH '+r.fields.chain:'',r.m.position,r.fields.stone?'Existing '+stoneText(r.fields.stone):'',(r.fields.date||'').replace('T',' ')].filter(Boolean).join(' · '))+'</p><span class="pill">'+status(r)+'</span></div><strong>'+(depthText(r.m)||'— mm')+'</strong><button class="btn" data-act="open" data-n="'+i+'">Open</button><button class="btn" data-act="print" data-n="'+i+'">Report</button><button class="delete" data-act="del" data-n="'+i+'">Delete</button></article>'}).join('')||'<p class="empty">'+(records.length?'No matching tests.':'Saved field tests will appear here.')+'</p>';
  if(all.length>rows.length){const more=document.createElement('button');more.className='btn full';more.textContent='Show more ('+(all.length-rows.length)+')';more.onclick=()=>{logShown+=60;renderLog()};$('rows').append(more)}
  $('rows').querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{let i=+b.dataset.n,r=rows[i];if(b.dataset.act==='open')replace(()=>acceptFile(r.blob,'saved',r));else if(b.dataset.act==='print'){const url=URL.createObjectURL(r.blob);objectURLs.push(url);report(r,url)}else deleteTest(r)})
 }
@@ -515,7 +515,7 @@ function renderLog(){
 let lastDeleted=null;
 function deleteTest(r){
  const depth=values(r.m).depth;
- confirmM('Delete this test?',testName(r)+(depth?', '+format(depth,2)+' mm':'')+', '+String(r.fields.date||'').replace('T',' ')+'. Its readings and photo are removed from this phone.','Delete',async()=>{
+ confirmM('Delete this test?',testName(r)+(depth?', '+depthText(r.m):'')+', '+String(r.fields.date||'').replace('T',' ')+'. Its readings and photo are removed from this phone.','Delete',async()=>{
   try{
    if(keptRows.has(r.id))return toast('This photo is still being stored. Try again in a moment.');
    const bytes=await photoRead(r.blob);
@@ -552,7 +552,7 @@ on('csv',()=>{
 });
 async function report(r,url){
  let d=dataRow(r),f=r.fields;
- $('print').innerHTML='<h1>SandPatch Field · '+esc(d.status)+'</h1><h2>'+esc(f.road||d.id)+' · '+d.MTD_mm+' mm</h2><p>'+esc([d.id,f.date,f.project,f.lot,f.tester].filter(Boolean).join(' · '))+'</p><p>'+(d.stop_no?'Stop '+d.stop_no:'Chainage (m) '+esc(f.chain||'—'))+' · '+esc(d.position||'Position unknown')+(d.chain_source==='Run plan'?' · Planned chainage':'')+' · Offset (m) '+esc(f.offset||'—')+' · '+esc(f.direction)+'</p><p>'+esc([d.lat,d.lon,d.gps_source,d.accuracy_m?'±'+d.accuracy_m+' m':'',f.stone?'Existing '+stoneText(f.stone):'',f.surface,f.lighting].filter(Boolean).join(' · '))+'</p><img id="proof" src="'+url+'"><p>D1–D4 (mm) '+[d.D1_mm,d.D2_mm,d.D3_mm,d.D4_mm].join(' / ')+' · Mean '+d.mean_mm+' mm</p><p>'+esc(d.capture_mode)+' · '+esc(d.burst_status||'No burst check')+'</p><p>Volume '+d.volume_mL+' mL · Scale '+esc(d.scale)+' · Manual axes '+esc(d.manual_axes||'None')+'</p><p>'+esc(toolText(r.m.tool))+'<br>'+esc(dimsText(r.m.tool))+'</p><p>'+esc(f.notes)+'</p><p>Experimental measurement. Verify independently before formal QA use.</p>';
+ $('print').innerHTML='<h1>SandPatch Field · '+esc(d.status)+'</h1><h2>'+esc(f.road||d.id)+' · '+(sandEstimate(r.m)?'about ':'')+d.MTD_mm+' mm</h2>'+(sandWords(r.m)?'<p><b>'+sandWords(r.m)+'</b></p>':'')+'<p>'+esc([d.id,f.date,f.project,f.lot,f.tester].filter(Boolean).join(' · '))+'</p><p>'+(d.stop_no?'Stop '+d.stop_no:'Chainage (m) '+esc(f.chain||'—'))+' · '+esc(d.position||'Position unknown')+(d.chain_source==='Run plan'?' · Planned chainage':'')+' · Offset (m) '+esc(f.offset||'—')+' · '+esc(f.direction)+'</p><p>'+esc([d.lat,d.lon,d.gps_source,d.accuracy_m?'±'+d.accuracy_m+' m':'',f.stone?'Existing '+stoneText(f.stone):'',f.surface,f.lighting].filter(Boolean).join(' · '))+'</p><img id="proof" src="'+url+'"><p>D1–D4 (mm) '+[d.D1_mm,d.D2_mm,d.D3_mm,d.D4_mm].join(' / ')+' · Mean '+d.mean_mm+' mm</p><p>'+esc(d.capture_mode)+' · '+esc(d.burst_status||'No burst check')+'</p><p>Volume '+d.volume_mL+' mL · Scale '+esc(d.scale)+' · Manual axes '+esc(d.manual_axes||'None')+'</p><p>'+esc(toolText(r.m.tool))+'<br>'+esc(dimsText(r.m.tool))+'</p><p>'+esc(f.notes)+'</p><p>Experimental measurement. Verify independently before formal QA use.</p>';
  await $('proof').decode();window.print()
 }
 
