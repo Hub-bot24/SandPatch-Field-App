@@ -22,7 +22,7 @@ function alive(s){
 // and nothing is typed.
 function openScanner(){
  if(busy)return toast('Wait for the current scan to finish.');
- replace(()=>stoneFirst(startShot))
+ circleRetry=false;replace(()=>stoneFirst(startShot))
 }
 // Every patch checked against a ruler was read from a photo of the phone's own
 // camera, while live video has read one 3% wide and can fail in bright sun. So
@@ -113,6 +113,8 @@ function arrivedOffer(){
  on('arrivedDrop',()=>confirmM('Discard this photo?','It cannot be brought back.','Discard',()=>arrivedClear(a.stamp)))
 }
 function startShot(){
+ // A photo with the circle that failed is taken again with it, once.
+ if(circleRetry){circleRetry=false;if(failedShots<2)return circleShot();if(!captureSession&&routeCanStart()){rulerNext=false;openPhone()}return}
  if(failedShots>=2&&navigator.mediaDevices?.getUserMedia)return launchScanner(false);
  if(captureSession||!routeCanStart())return;
  rulerNext=false;openPhone()
@@ -136,7 +138,9 @@ function resetScanner(s){
 // This phone's own view, learnt from the tests saved on it, newest first.
 function phoneLens(){
  const tests=records.filter(r=>!r.m.sample&&['Live check','Phone photo'].includes(r.m.burst?.mode)).sort((a,b)=>b.time-a.time).map(r=>r.m.burst);
- return {still:learntLens(tests,true),live:learntLens(tests,false)}
+ // Video can show a little less than a photo, so the circle camera learns its own.
+ const circle=records.filter(r=>!r.m.sample&&r.m.burst?.mode==='Circle camera').sort((a,b)=>b.time-a.time).map(r=>r.m.burst);
+ return {still:learntLens(tests,true),live:learntLens(tests,false),circle:learntLens(circle,true)}
 }
 async function launchScanner(simulation){
  if(captureSession)return;
@@ -364,7 +368,7 @@ function measureStill(s,shot){
 // check. It is measured at two sizes side by side, and they must agree. A size
 // refused because of the spreader gets a second go at once; if the two still
 // do not settle it, a third size may.
-async function phoneShot(photo,kept=null){
+async function phoneShot(photo,kept=null,camera=kept?.camera){
  if(busy||captureSession||!routeCanStart())return;
  if(photo.type&&!/^image\//i.test(photo.type))return toast('Take a photo, not a video.');
  const s={slot:routeProgress?.slot,tool:kept?.tool||currentTool(),lens:phoneLens(),locator:pref('autoGPS')==='0'||kept&&Date.now()-kept.stamp>120000?null:startLocator()},capturedAt=kept?.capturedAt||now(),stamp=kept?.stamp||Date.now();
@@ -373,13 +377,13 @@ async function phoneShot(photo,kept=null){
  busy=true;$('loading').textContent='Measuring the photo…';$('loading').hidden=false;showWork();warmStill();
  try{
   const head=await photo.arrayBuffer(),stated=photoLens(head),gps=gpsFromJPEG(head);
-  if(!kept)arrivedStore(stamp,()=>({bytes:head,type:photo.type||'image/jpeg',capturedAt,stamp,position:s.slot?.position||positionNow(),place:placeNow(),tool:s.tool,run:s.slot?.id||'',spot:s.slot?.key||''})).catch(e=>console.error('Keep photo',e)).then(()=>arrivedAll()).then(all=>all.filter(a=>a.refused&&a.stamp<stamp).forEach(a=>arrivedClear(a.stamp)),()=>{});
+  if(!kept)arrivedStore(stamp,()=>({...(camera?{camera}:{}),bytes:head,type:photo.type||'image/jpeg',capturedAt,stamp,position:s.slot?.position||positionNow(),place:placeNow(),tool:s.tool,run:s.slot?.id||'',spot:s.slot?.key||''})).catch(e=>console.error('Keep photo',e)).then(()=>arrivedAll()).then(all=>all.filter(a=>a.refused&&a.stamp<stamp).forEach(a=>arrivedClear(a.stamp)),()=>{});
   img.src=url;await img.decode();
   const W=img.naturalWidth,H=img.naturalHeight,long=Math.max(W,H),short=Math.min(W,H);
   if(stated&&!usualLens(stated))failed='The camera was zoomed. Set it to 1x and take the photo again.';
   else if(long<1200)failed='The photo is too small to measure. Take it again.';
   else{
-   const view=photoView(W,H,stated,s.lens.still);
+   const view=photoView(W,H,stated,camera?s.lens.circle:s.lens.still);
    const thumb=canvasFor(126,92);thumb.getContext('2d').drawImage(img,0,0,126,92);
    const preview=thumb.toDataURL('image/jpeg',.8);
    const look=(size,whole=false)=>{
@@ -413,9 +417,10 @@ async function phoneShot(photo,kept=null){
    if(!agreed&&first.sample.ds)rows[0]={...row(first),ds:null,reason:'incomplete'};
    const file=await photoFrom(shots[0].canvas,.92);if(!file)throw Error('encode');
    const fix=gps?Promise.resolve(gps):s.locator?s.locator.take():null;
-   const audit={mode:'Phone photo',rows,pick:0,capturedAt,arrived:stamp,picture:[shots[0].w,shots[0].h],simulation:false,version:APP_VERSION,photos:shots.map(r=>(r.whole?'whole ':'')+(r.sample.ds?'read':r.sample.reason)),lens:s.lens};
+   const audit={mode:camera?'Circle camera':'Phone photo',...(camera?{camera}:{}),rows,pick:0,capturedAt,arrived:stamp,picture:[shots[0].w,shots[0].h],simulation:false,version:APP_VERSION,photos:shots.map(r=>(r.whole?'whole ':'')+(r.sample.ds?'read':r.sample.reason)),lens:s.lens};
    shots.forEach(r=>{r.canvas.width=0});
    busy=false;
+   circleRetry=!!camera&&!agreed;
    if(!first.scan)failed='The photo could not be measured in time. Take it again.';
    else{
     $('loading').textContent='Reading photograph…';
@@ -429,7 +434,7 @@ async function phoneShot(photo,kept=null){
   }
  }catch(e){console.error('Phone photo',e);failed='The photo could not be opened. Take it again.'}
  finally{URL.revokeObjectURL(url);stillWorkers.splice(0).forEach(w=>w.terminate());if(failed){busy=false;$('loading').hidden=true;$('loading').textContent='Reading photograph…'}}
- s.locator?.finish();failedShots++;unread();
+ s.locator?.finish();failedShots++;unread();circleRetry=!!camera;
  displayOutcome('retry','Retake',failed,'Retake now',startShot);$('outSecondary').hidden=true
 }
 // Two sizes of one photo that both read and give the same diameters.
@@ -642,7 +647,7 @@ function showBurst(){
  const b=m.burst;if(!b)return;
  const checked=compareBurst(b.rows,m.vol),confirmed=m.spacingChecked;
  const table=b.rows.map((r,i)=>'<tr><th>'+(i+1)+(i===b.pick?' *':'')+'</th>'+(!r.ds||!confirmed?'<td colspan="4">'+esc(!r.ds?(checked.ok?'Not used: '+(reasons[r.reason]?.[0]||'failed'):reasons[r.reason]?.[0]||'Retake'):'Confirm target size')+'</td>':r.ds.map(d=>'<td>'+format(d)+'</td>').join(''))+'</tr>').join('');
- modal(b.mode==='Phone photo'?'Photo check':'Three-frame check','<p>'+esc(b.mode)+' · '+(checked.ok?'Consistent readings':'Retake required')+'</p><div class="proofs">'+b.rows.map((r,i)=>'<div><img alt="Frame '+(i+1)+'" src="'+esc(r.preview)+'"><small>'+(Number.isFinite(r.ev)?format(r.ev,2)+' EV':'Frame '+(i+1))+'</small></div>').join('')+'</div><table class="audit"><thead><tr><th>Shot</th><th>D1</th><th>D2</th><th>D3</th><th>D4</th></tr></thead><tbody>'+table+'</tbody></table><p>* Image used for the overlay. Readings are in mm'+(m.frame?.spreader&&trimNote()?', before the '+trimNote():'')+'.'+(b.rows.some(r=>r.lightingCheck)?' Mixed light triggered an extra shadow-corrected edge check.':'')+'</p><p>'+(b.rows.every(r=>r.of>=5)?'At least two shots must pass and agree.':'All three shots must pass.')+' The largest difference allowed is '+MAX_AXIS_RANGE_MM+' mm per diameter and '+MAX_DEPTH_RANGE_MM+' mm or '+100*MAX_DEPTH_RANGE+'% in depth. These experimental limits check consistency, not accuracy.</p><button id="returnBurst" class="btn dark full">Done</button>');
+ modal(b.mode==='Phone photo'||b.mode==='Circle camera'?'Photo check':'Three-frame check','<p>'+esc(b.mode)+' · '+(checked.ok?'Consistent readings':'Retake required')+'</p><div class="proofs">'+b.rows.map((r,i)=>'<div><img alt="Frame '+(i+1)+'" src="'+esc(r.preview)+'"><small>'+(Number.isFinite(r.ev)?format(r.ev,2)+' EV':'Frame '+(i+1))+'</small></div>').join('')+'</div><table class="audit"><thead><tr><th>Shot</th><th>D1</th><th>D2</th><th>D3</th><th>D4</th></tr></thead><tbody>'+table+'</tbody></table><p>* Image used for the overlay. Readings are in mm'+(m.frame?.spreader&&trimNote()?', before the '+trimNote():'')+'.'+(b.rows.some(r=>r.lightingCheck)?' Mixed light triggered an extra shadow-corrected edge check.':'')+'</p><p>'+(b.rows.every(r=>r.of>=5)?'At least two shots must pass and agree.':'All three shots must pass.')+' The largest difference allowed is '+MAX_AXIS_RANGE_MM+' mm per diameter and '+MAX_DEPTH_RANGE_MM+' mm or '+100*MAX_DEPTH_RANGE+'% in depth. These experimental limits check consistency, not accuracy.</p><button id="returnBurst" class="btn dark full">Done</button>');
  on('returnBurst',closeM)
 }
 function renderBurst(){
