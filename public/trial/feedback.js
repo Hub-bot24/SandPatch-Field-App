@@ -2,12 +2,12 @@
 const outcome=$('outcome');
 function displayOutcome(kind,title,message,action,fn){
  $('outRuler').textContent='Add my 4 ruler readings';
- $('outOdd').hidden=$('outRuler').hidden=$('outTurn').hidden=$('outStep').hidden=$('outLayout').hidden=$('outMore').hidden=true;
+ $('outMap').hidden=$('outOdd').hidden=$('outRuler').hidden=$('outTurn').hidden=$('outStep').hidden=$('outLayout').hidden=$('outMore').hidden=true;
  outcome.className=kind;
  $('outTitle').textContent=title;
  $('outMessage').textContent=message;
  $('outGPS').textContent='';$('outGPS').className='';
- $('outPrimary').textContent=action;
+ $('outPrimary').textContent=action;$('outMore').textContent='Skip or change spot';$('outLayout').textContent='Change stone or lanes';
  $('outPrimary').onclick=()=>{outcome.close();fn()};
  $('outSecondary').onclick=()=>outcome.close();
  $('outSecondary').textContent=kind==='saving'?'':'Review photo';
@@ -16,29 +16,34 @@ function displayOutcome(kind,title,message,action,fn){
 }
 outcome.oncancel=e=>{if(outcome.className==='saving')e.preventDefault()};
 function gpsLabel(state){
- $('outGPS').textContent=state.gps&&Number.isFinite(state.gps.acc)?(state.gps.acc>20?'Weak GPS':'GPS attached')+' · ±'+Math.ceil(state.gps.acc)+' m':state.gps?'Photo GPS attached':$('locate').disabled?'Finding GPS… Stay at this patch.':'No GPS saved. '+(typeof locationHelp==='function'?locationHelp():'');
- const far=typeof routeFar==='function'?routeFar(state,records):'';if(far)$('outGPS').textContent=far;
+ $('outGPS').textContent=state.gps&&Number.isFinite(state.gps.acc)?(state.gps.acc>20?'Weak GPS':'GPS attached')+' · ±'+Math.ceil(state.gps.acc)+' m':state.gps?'Photo GPS attached':$('locate').disabled?'Finding GPS… Stay at this patch.':'No GPS saved. '+(state.imported?'This photo has none in it.':pref('autoGPS')==='0'?'It is turned off in Field preferences.':typeof locationHelp==='function'?locationHelp():'');
+ const far=typeof routeFar==='function'?routeFar(state,records)||typedFar(records.find(r=>r.id===recordId),state.gps):'';if(far)$('outGPS').textContent=far;
  $('outGPS').className=!far&&(state.gps&&!(state.gps.acc>20)||$('locate').disabled)?'':'gpsWarn';
 }
-function nextStep(){
- if(!m.position||!$('road').value.trim()||!$('chain').value){
- $('roadPanel').scrollIntoView({behavior:'smooth',block:'start'});
- if(!$('road').value)$('road').focus({preventScroll:true});
- return
- }
- nextPatch()
+// After a save there is one thing to do: photograph the next patch. The button
+// opens the camera itself. Closing the camera again comes back to this screen.
+let outBack=false;
+function nextPhoto(where=''){
+ $('outPrimary').innerHTML=(typeof icon==='function'?icon('camera'):'')+'<span>Next patch photo'+(where?' <small>'+esc(where)+'</small>':'')+'</span>';
+ $('outPrimary').onclick=nextStep
 }
+function nextStep(){outcome.close();outBack=true;openScanner()}
+$('camera').addEventListener?.('cancel',()=>{if(outBack&&recordId&&!busy&&!captureSession&&!outcome.open)outcome.showModal();outBack=false});
 // The saved reading large enough for a glance: depth, how wide, and where.
 function savedMessage(row,place,notes=[]){
- const v=values(row.m),e=sandEstimate(row.m),small=[...sandNotes(row),...notes,spreaderText(row)].filter(Boolean).join(' ');
+ const v=values(row.m),e=sandEstimate(row.m),small=[row.fields.stone?stoneText(row.fields.stone)+(stoneSize(row.fields.stone)?' stone.':'.'):'',...sandNotes(row),...notes,spreaderText(row)].filter(Boolean).join(' ');
  $('outMessage').innerHTML='<b class="bigDepth">'+(e?'<small>about</small> ':'')+format(v.depth,2)+' mm'+(e?'':' <small>deep</small>')+'</b> <b class="bigAcross">'+(e?'About ':'')+format(v.mean,0)+' mm across'+(e?', between '+e.least+' and '+e.most:'')+'</b> <span class="bigPlace">'+esc(place)+'</span>'+(small?' <small class="outNotes">'+esc(small)+'</small>':'')
 }
 function savedFeedback(row,odd=''){
  if(row.m.route&&routeSaved(row)){spreaderFeedback(row);return oddShow(row,odd)}
  const v=values(row.m);
- const located=row.m.position&&row.fields.road&&row.fields.chain;
- displayOutcome('passed','Saved on device','',located?'Next position':'Set road position',nextStep);
- savedMessage(row,[row.fields.chain&&'CH '+row.fields.chain+' m',row.m.position].filter(Boolean).join(' · ')||'No position set',v.hand?['Your own readings.']:[]);
+ const missing=placeMissing(row);
+ displayOutcome('passed','Saved on device','','',()=>{});nextPhoto(stoneNext());
+ $('outLayout').hidden=false;$('outLayout').textContent='Change stone size';$('outLayout').onclick=()=>changeSheet(()=>savedFeedback(records.find(r=>r.id===row.id)||row));
+ // The place can wait, so it is a small button here and a reminder on the start screen.
+ $('outMore').hidden=false;$('outMore').textContent=missing.length?'Set position':'Change position';
+ $('outMore').onclick=()=>{outcome.close();placeSheet(records.find(r=>r.id===row.id)||row,saved=>savedFeedback(saved||records.find(r=>r.id===row.id)||row))};
+ savedMessage(row,[row.fields.chain&&'CH '+row.fields.chain+' m',row.m.position].filter(Boolean).join(' · ')||'No position yet. Sort it later.',v.hand?['Your own readings.']:[]);
  gpsLabel(row.m);spreaderFeedback(row);oddShow(row,odd)
 }
 // A spreader result is saved at once. Ruler readings can then be added to the
@@ -94,7 +99,7 @@ function keptFeedback(row,kept){
  displayOutcome('retry','NOT stored yet. Keep this open','','Try again now',()=>{if(!outcome.open)outcome.showModal();$('outKept').textContent='Trying again…';keptRetry()});
  $('outMessage').innerHTML='<b class="bigDepth">'+depthText(row.m)+'</b>'+esc([row.m.position,sandWords(row.m)].filter(Boolean).join(' · '));
  $('outOdd').hidden=false;$('outOdd').innerHTML='<span id="outKept">'+keptWhy(kept.why)+' Free some space. The app keeps trying by itself.'+(kept.edit?' The test as it was before this change is still stored.':' Write the depth down in case the app closes.')+'</span>';
- $('outSecondary').textContent='Next position';$('outSecondary').onclick=()=>{outcome.close();nextStep()}
+ $('outSecondary').textContent='Next patch photo';$('outSecondary').onclick=nextStep
 }
 async function autoResult(gpsPromise,attemptID){
  const state=m,seq=loadSeq;
@@ -127,7 +132,7 @@ async function autoResult(gpsPromise,attemptID){
  records=[row,...records.filter(r=>r.id!==row.id)];
  if(stored){draftClear();if(arrived)arrivedClear(arrived)}
  // The test is safe by now, so nothing that goes wrong in the display may say otherwise.
- for(const step of [()=>stoneSaved(row,true),syncExcel,stationUpdate,update,()=>savedFeedback(row,oddCheck(row))])try{step()}catch(e){console.error(e);if(outcome.className==='saving')displayOutcome('passed','Saved on device',depthText(row.m),'Next position',nextStep)}
+ for(const step of [()=>stoneSaved(row,true),syncExcel,stationUpdate,update,()=>savedFeedback(row,oddCheck(row))])try{step()}catch(e){console.error(e);if(outcome.className==='saving')displayOutcome('passed','Saved on device',depthText(row.m),'Next patch photo',openScanner)}
  if(!stored){const kept=[...keptRows.values()].find(k=>k.row===row);if(kept)keptFeedback(row,kept)}
  if(!gpsPromise||row.m.gps)return;
  settleLocation(gpsPromise,row,seq,state)
@@ -136,10 +141,13 @@ async function settleLocation(gpsPromise,row,seq,state){
  // A slow GPS fix belongs only to this capture, even after the next shot starts.
  try{
   const fix=await gpsPromise;
+  // A save under way, such as ruler readings, goes first.
+  while(busy)await new Promise(r=>setTimeout(r,60));
   if(!fix){if(seq!==loadSeq&&typeof toast==='function')toast('The last test has no GPS.');return}
   if(seq===loadSeq&&m===state&&!state.gps){state.gps=fix;roadView();update()}
   const attached=await addGPSIfUnchanged(row,fix);
   if(attached){
+   if(recordId===row.id&&!m.gps&&!m.gpsOff){m.gps=fix;roadView();update()}
    const cached=records.find(r=>r.id===row.id);
    if(cached&&!cached.m.gps)cached.m.gps=fix;
    syncExcel();farToast(row,fix)
@@ -154,8 +162,8 @@ async function settleLocation(gpsPromise,row,seq,state){
 }
 // The fix came after the saved screen was closed, so its warning needs a place.
 function farToast(row,fix){
- const far=recordId===row.id&&outcome.open?'':routeFar({...row.m,gps:fix},records);
- if(far)toast(routeLine(row.m.route)+'. '+far)
+ const far=recordId===row.id&&outcome.open?'':routeFar({...row.m,gps:fix},records)||typedFar(row,fix);
+ if(far)toast(testName(row)+'. '+far)
 }
 // A ruler or tape test is often saved before the phone has a fix.
 const savedCaptures=new Map();
@@ -173,11 +181,14 @@ async function lateGPS(seq,fix){
  }catch{toast('GPS could not be added to the last test. Open it in Register and use GPS there.')}
  finally{if(here&&outcome.open&&outcome.className.startsWith('passed'))gpsLabel(m)}
 }
-async function addGPSIfUnchanged(row,fix){
+async function addGPSIfUnchanged(row,fix,tries=3){
  if(keptGPS(row,fix))return true;
  // The capture time identifies the photo, so editing its notes first is fine.
- const mine=copy=>copy&&!copy.m.gps&&photoSize(copy)===photoSize(row)&&copy.m.burst?.capturedAt===row.m.burst?.capturedAt;
- const copy=await storeData('get',row.id);if(!mine(copy))return false;
+ const same=copy=>copy&&photoSize(copy)===photoSize(row)&&copy.m.burst?.capturedAt===row.m.burst?.capturedAt;
+ const copy=await storeData('get',row.id);if(!same(copy))return false;
+ if(copy.m.gps)return copy.m.gps.at===fix.at;
+ // Readings changed while this is written belong to a newer save: start again.
+ const time=copy.time,mine=now=>same(now)&&!now.m.gps&&now.time===time;
  // Writing the test again writes its photo again. Hold the photo first and check
  // it afterwards: with the storage nearly full the second write can spoil it.
  if(blob&&photoBytes.has(blob)&&blob.size===photoSize(copy)&&m.burst?.capturedAt&&m.burst.capturedAt===copy.m.burst?.capturedAt)copy.blob=blob;
@@ -185,7 +196,7 @@ async function addGPSIfUnchanged(row,fix){
  const old=copy.m;copy.m={...old,gps:fix};
  try{await storeRow('swap',copy,mine);return true}
  catch(e){
-  if(e?.told)return false;
+  if(e?.told){while(busy)await new Promise(r=>setTimeout(r,60));return tries>1?addGPSIfUnchanged(row,fix,tries-1):false}
   const left=await storeData('get',row.id).catch(()=>null),whole=left&&await samePhoto(left.blob,bytes).catch(()=>false);
   if(!whole||left.m.gps){const again={...row,blob:photoMade(bytes,copy.blob.type),m:{...row.m,gps:fix}};records=records.map(r=>r.id===row.id?again:r);await keptHold(again,false,e);syncExcel();return true}
   throw e

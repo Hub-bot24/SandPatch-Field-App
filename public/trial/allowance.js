@@ -74,10 +74,17 @@ const guideRead=id=>({guide:$(id+'Guide').value,proposed:$(id+'Proposed').value}
 const rowAllowance=(r,g)=>textureAllowance(g.guide,r.fields.stone,g.proposed,values(r.m).depth?listReading(r).texture:0);
 function guideNow(){
  const g=guideOf(guideHere()),r={m,fields:{stone:$('stone').value}};
- return {...g,...rowAllowance(r,g),texture:values(m).depth?texture1(listReading(r).texture):''}
+ return {...g,...rowAllowance(r,g),texture:values(m).depth?texture1(listReading(r).texture):'',...guideRange(m,r,g)}
+}
+// A size that is only an estimate can fall in more than one band of the table.
+function guideRange(state,r,g){
+ const e=sandEstimate(state);if(!e||!values(state).depth)return {};
+ const ends=[e.most,e.least].map(d=>textureAllowance(g.guide,r.fields.stone,g.proposed,4*state.vol*1000/(Math.PI*d*d)).text);
+ if(!ends[0]||!ends[1])return {};
+ return {about:true,range:ends[0]===ends[1]?'':'An estimate, because the size is one. It could be '+ends[0]+' to '+ends[1]+'.'}
 }
 const guideLabel=g=>guideNames[g.guide]+(g.proposed?' · '+g.proposed+' mm proposed':'')+(g.texture?' · texture '+g.texture+' mm':'');
-const guideResult=a=>'<span>Allowance, L/m²</span><b>'+(a.text?esc(a.text):'None yet')+'</b><em>Change</em><small>'+esc(guideLabel(a))+'</small>'+(a.why?'<p>'+esc(a.why)+'</p>':'');
+const guideResult=a=>'<span>Allowance, L/m²</span><b>'+(a.text?(a.about?'about ':'')+esc(a.text):'None yet')+'</b><em>Change</em><small>'+esc(guideLabel(a))+'</small>'+([a.why,a.range].filter(Boolean).length?'<p>'+esc([a.why,a.range].filter(Boolean).join(' '))+'</p>':'');
 function guidePaint(){
  const g=guideOf(guideHere());
  $('guideHome').innerHTML='<span>Proposed stone</span><b>'+(g.proposed?g.proposed+' mm':'Not set')+' · '+guideNames[g.guide]+'</b><em>'+(g.proposed?'Change':'Set')+'</em>';
@@ -129,9 +136,9 @@ function laneFlags(rows,guideFor=r=>guideOf(r.fields)){
      least=Math.max(least,c-b,a-d);most=Math.max(most,top);ids.add(w.r.id).add(o.r.id)
     }
     if(!ids.size)continue;
-    const s=paths[0].s,sure=least>=laneLimit;
-    flags.push({ids,sure,stop:s,place:(side==='M'?'Centre lane':s.direction)+(inner>1?' lane '+lane:''),
-     text:'Texture allowance '+(sure?'differs':'may differ')+' by '+((sure?least:most)/10).toFixed(1)+' L/m² across this lane. Consider a variable spray rate.'})
+    const s=paths[0].s,rough=here.some(t=>ids.has(t.r.id)&&sandEstimate(t.r.m)),sure=least>=laneLimit&&!rough;
+    flags.push({ids,sure,rough,stop:s,place:(side==='M'?'Centre lane':s.direction)+(inner>1?' lane '+lane:''),
+     text:'Texture allowance '+(sure?'differs':'may differ')+' by '+((sure?least:most)/10).toFixed(1)+' L/m² across this lane'+(rough?', worked out from an estimated size':'')+'. Consider a variable spray rate.'})
    }
   }
  }

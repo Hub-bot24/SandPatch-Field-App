@@ -35,9 +35,11 @@ function openPhone(){phoneOpen=true;cameraNote(true);$('camera').click()}
 // stored the moment it arrives. Both are cleared once its test is saved.
 const cameraKey='sandpatch.camera.v1',arrivedKey=stamp=>'arrived-'+stamp;
 function cameraNote(open){
- persist(cameraKey,open?JSON.stringify({at:Date.now(),position:pendingPosition||m?.position||'',spot:routeProgress?.slot?.key||''}):'')
+ persist(cameraKey,open?JSON.stringify({at:Date.now(),position:routeProgress?.slot?.position||positionNow(),spot:routeProgress?.slot?.key||''}):'')
 }
-const placeNow=()=>Object.fromEntries(placeFields.map(k=>[k,$(k).value]));
+// Where the next photo belongs. An old test open on the screen says nothing about it.
+const placeNow=()=>Object.fromEntries(placeFields.map(k=>[k,(roadMemory?.road.trim()&&!pendingPosition?roadMemory:{})[k]??$(k).value]));
+const positionNow=()=>pendingPosition||(m&&(m.sample||!recordId&&!values(m).depth)?m.position:'');
 let arrivedChain=Promise.resolve();
 // Changes the kept photo with this stamp. A refused one gives way to the next
 // photo; one that was never measured stays until it is measured or discarded.
@@ -61,12 +63,29 @@ function arrivedClear(stamp){
  arrivedPhotos=arrivedPhotos.filter(a=>a.stamp!==stamp);fieldStatus();
  return arrivedStore(stamp,()=>null).catch(()=>{})
 }
+// With the storage nearly full a test can hold only a small picture while the
+// photo itself is still kept here. It goes into the test before it is let go.
+async function arrivedWhole(a){
+ const row=records.find(r=>r.m.burst?.arrived===a.stamp),size=row?.m.burst.picture;
+ if(!row?.small||!size)return true;
+ const url=URL.createObjectURL(photoMade(a.bytes,a.type)),img=new Image();
+ try{
+  img.src=url;await img.decode();
+  const c=canvasFor(...size);c.getContext('2d').drawImage(img,0,0,...size);
+  const blob=await photoFrom(c,.92);c.width=0;if(!blob)return false;
+  const {small,...whole}=row,copy=await storeRow('swap',{...whole,blob,fields:{...row.fields,notes:row.fields.notes.replace(keptWords,'').trim()}},was=>was?.time===row.time&&was.small);
+  records=records.map(r=>r.id===row.id?copy:r);return true
+ }catch(e){console.error('Full photo',e);return false}
+ finally{URL.revokeObjectURL(url)}
+}
 async function arrivedRecover(){
  let note=null;try{note=JSON.parse(pref(cameraKey)||'null')}catch{}
  persist(cameraKey,'');
  try{
   arrivedPhotos=(await arrivedAll()).sort((a,b)=>!!a.refused-!!b.refused||a.stamp-b.stamp);
-  for(const a of [...arrivedPhotos])if([...records,keptDraft].some(r=>r?.m?.burst?.arrived===a.stamp))arrivedClear(a.stamp)
+  for(const a of [...arrivedPhotos])if([...records,...keptDrafts.map(x=>x.draft)].some(r=>r?.m?.burst?.arrived===a.stamp)){
+   arrivedPhotos=arrivedPhotos.filter(x=>x!==a);if(await arrivedWhole(a))arrivedClear(a.stamp)
+  }
  }catch(e){console.error('Kept photos',e)}
  // One that could not be read is only listed: it would not read now either.
  if(arrivedPhotos.length)return arrivedPhotos[0].refused?fieldStatus():arrivedOffer();
@@ -83,6 +102,7 @@ function arrivedOffer(){
   // Back to the spot it was taken at, whatever comes next in the run by now.
   if(a.spot){
    if(routeActive()?.id!==a.run)return toast('Open the run on '+a.place.road+' first. The photo is still kept.');
+   if(!routeOrder(routeActive(),+a.spot.split('-')[0]).some(s=>s.key===a.spot))return toast('The lanes were changed, so the spot of this photo is not in the run any more. Put the lanes back to measure it. The photo is still kept.');
    try{if(routeProgress?.slot?.key!==a.spot&&routePickSpot(a.spot)===false)return}catch(e){return toast(e.message)}
   }else{
    if(routeActive())return toast('This photo was taken outside the run. Finish the run first. The photo is still kept.');
@@ -317,7 +337,7 @@ function warmStill(tries=2){
 function measureStill(s,shot){
  return new Promise(resolve=>{
   let worker,timer,tries=2;const end=answer=>{
-   clearTimeout(timer);
+   clearInterval(timer);
    if(worker&&answer?.sample&&stillWorkers.length<2){worker.onmessage=worker.onerror=null;stillWorkers.push(worker)}else worker?.terminate();
    resolve(answer?.sample?{...shot,data:null,...answer}:{...shot,data:null,sample:{ds:null,reason:'skipped'}})
   };
@@ -335,7 +355,9 @@ function measureStill(s,shot){
    worker.onmessage=e=>end(e.data);
    worker.postMessage({w:shot.w,h:shot.h,data,tool},[data.buffer])
   };
-  timer=setTimeout(end,30000);begin(shot.data)
+  // Counted in seconds the app was running, so a call or a locked phone in the
+  // middle does not refuse a good photo.
+  let left=30;timer=setInterval(()=>{if(!--left)end()},1000);begin(shot.data)
  })
 }
 // One photo from the phone's own camera, measured and saved like the live
@@ -345,13 +367,13 @@ function measureStill(s,shot){
 async function phoneShot(photo,kept=null){
  if(busy||captureSession||!routeCanStart())return;
  if(photo.type&&!/^image\//i.test(photo.type))return toast('Take a photo, not a video.');
- const s={slot:routeProgress?.slot,tool:currentTool(),lens:phoneLens(),locator:pref('autoGPS')==='0'||kept&&Date.now()-kept.stamp>120000?null:startLocator()},capturedAt=kept?.capturedAt||now(),stamp=kept?.stamp||Date.now();
+ const s={slot:routeProgress?.slot,tool:kept?.tool||currentTool(),lens:phoneLens(),locator:pref('autoGPS')==='0'||kept&&Date.now()-kept.stamp>120000?null:startLocator()},capturedAt=kept?.capturedAt||now(),stamp=kept?.stamp||Date.now();
  const url=URL.createObjectURL(photo),img=new Image(),shots=[];let failed='';
  const unread=()=>arrivedStore(stamp,old=>old&&{...old,refused:true}).catch(()=>{});
  busy=true;$('loading').textContent='Measuring the photo…';$('loading').hidden=false;showWork();warmStill();
  try{
   const head=await photo.arrayBuffer(),stated=photoLens(head),gps=gpsFromJPEG(head);
-  if(!kept)arrivedStore(stamp,()=>({bytes:head,type:photo.type||'image/jpeg',capturedAt,stamp,position:s.slot?.position||pendingPosition||m?.position||'',place:placeNow(),run:s.slot?.id||'',spot:s.slot?.key||''})).catch(e=>console.error('Keep photo',e)).then(()=>arrivedAll()).then(all=>all.filter(a=>a.refused&&a.stamp<stamp).forEach(a=>arrivedClear(a.stamp)),()=>{});
+  if(!kept)arrivedStore(stamp,()=>({bytes:head,type:photo.type||'image/jpeg',capturedAt,stamp,position:s.slot?.position||positionNow(),place:placeNow(),tool:s.tool,run:s.slot?.id||'',spot:s.slot?.key||''})).catch(e=>console.error('Keep photo',e)).then(()=>arrivedAll()).then(all=>all.filter(a=>a.refused&&a.stamp<stamp).forEach(a=>arrivedClear(a.stamp)),()=>{});
   img.src=url;await img.decode();
   const W=img.naturalWidth,H=img.naturalHeight,long=Math.max(W,H),short=Math.min(W,H);
   if(stated&&!usualLens(stated))failed='The camera was zoomed. Set it to 1x and take the photo again.';
@@ -391,7 +413,7 @@ async function phoneShot(photo,kept=null){
    if(!agreed&&first.sample.ds)rows[0]={...row(first),ds:null,reason:'incomplete'};
    const file=await photoFrom(shots[0].canvas,.92);if(!file)throw Error('encode');
    const fix=gps?Promise.resolve(gps):s.locator?s.locator.take():null;
-   const audit={mode:'Phone photo',rows,pick:0,capturedAt,arrived:stamp,simulation:false,version:APP_VERSION,photos:shots.map(r=>(r.whole?'whole ':'')+(r.sample.ds?'read':r.sample.reason)),lens:s.lens};
+   const audit={mode:'Phone photo',rows,pick:0,capturedAt,arrived:stamp,picture:[shots[0].w,shots[0].h],simulation:false,version:APP_VERSION,photos:shots.map(r=>(r.whole?'whole ':'')+(r.sample.ds?'read':r.sample.reason)),lens:s.lens};
    shots.forEach(r=>{r.canvas.width=0});
    busy=false;
    if(!first.scan)failed='The photo could not be measured in time. Take it again.';
@@ -620,7 +642,7 @@ function showBurst(){
  const b=m.burst;if(!b)return;
  const checked=compareBurst(b.rows,m.vol),confirmed=m.spacingChecked;
  const table=b.rows.map((r,i)=>'<tr><th>'+(i+1)+(i===b.pick?' *':'')+'</th>'+(!r.ds||!confirmed?'<td colspan="4">'+esc(!r.ds?(checked.ok?'Not used: '+(reasons[r.reason]?.[0]||'failed'):reasons[r.reason]?.[0]||'Retake'):'Confirm target size')+'</td>':r.ds.map(d=>'<td>'+format(d)+'</td>').join(''))+'</tr>').join('');
- modal('Three-frame check','<p>'+esc(b.mode)+' · '+(checked.ok?'Consistent readings':'Retake required')+'</p><div class="proofs">'+b.rows.map((r,i)=>'<div><img alt="Frame '+(i+1)+'" src="'+esc(r.preview)+'"><small>'+(Number.isFinite(r.ev)?format(r.ev,2)+' EV':'Frame '+(i+1))+'</small></div>').join('')+'</div><table class="audit"><thead><tr><th>Shot</th><th>D1</th><th>D2</th><th>D3</th><th>D4</th></tr></thead><tbody>'+table+'</tbody></table><p>* Image used for the overlay. Readings are in mm.'+(b.rows.some(r=>r.lightingCheck)?' Mixed light triggered an extra shadow-corrected edge check.':'')+'</p><p>'+(b.rows.every(r=>r.of>=5)?'At least two shots must pass and agree.':'All three shots must pass.')+' The largest difference allowed is '+MAX_AXIS_RANGE_MM+' mm per diameter and '+MAX_DEPTH_RANGE_MM+' mm or '+100*MAX_DEPTH_RANGE+'% in depth. These experimental limits check consistency, not accuracy.</p><button id="returnBurst" class="btn dark full">Done</button>');
+ modal(b.mode==='Phone photo'?'Photo check':'Three-frame check','<p>'+esc(b.mode)+' · '+(checked.ok?'Consistent readings':'Retake required')+'</p><div class="proofs">'+b.rows.map((r,i)=>'<div><img alt="Frame '+(i+1)+'" src="'+esc(r.preview)+'"><small>'+(Number.isFinite(r.ev)?format(r.ev,2)+' EV':'Frame '+(i+1))+'</small></div>').join('')+'</div><table class="audit"><thead><tr><th>Shot</th><th>D1</th><th>D2</th><th>D3</th><th>D4</th></tr></thead><tbody>'+table+'</tbody></table><p>* Image used for the overlay. Readings are in mm'+(m.frame?.spreader&&trimNote()?', before the '+trimNote():'')+'.'+(b.rows.some(r=>r.lightingCheck)?' Mixed light triggered an extra shadow-corrected edge check.':'')+'</p><p>'+(b.rows.every(r=>r.of>=5)?'At least two shots must pass and agree.':'All three shots must pass.')+' The largest difference allowed is '+MAX_AXIS_RANGE_MM+' mm per diameter and '+MAX_DEPTH_RANGE_MM+' mm or '+100*MAX_DEPTH_RANGE+'% in depth. These experimental limits check consistency, not accuracy.</p><button id="returnBurst" class="btn dark full">Done</button>');
  on('returnBurst',closeM)
 }
 function renderBurst(){

@@ -117,7 +117,7 @@ function checkColumn(rows,all=records){
  for(const r of rows){
   if(r.m.sample||!values(r.m).depth)continue;
   const near=real.filter(x=>oddClean(x.fields.road)===oddClean(r.fields.road)),twin=oddTwin(r,near);
-  const text=[oddReading(r,near.filter(x=>x.time<r.time))||oddReading(r,near),twin&&'Looks like the same patch as '+testName(twin)+'.',routeFar(r.m,near),...sandNotes(r)].filter(Boolean).join(' ');
+  const text=[oddReading(r,near.filter(x=>x.time<r.time))||oddReading(r,near),twin&&'Looks like the same patch as '+testName(twin)+'.',routeFar(r.m,near)||typedFar(r),placeMissing(r).length&&'No '+placeMissing(r).join(' or ')+' set.',...sandNotes(r)].filter(Boolean).join(' ');
   if(text)out.set(r.id,text)
  }
  return out

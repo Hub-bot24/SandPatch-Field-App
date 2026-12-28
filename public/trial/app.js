@@ -10,12 +10,15 @@ function modal(t,html){$('mt').textContent=t;$('body').innerHTML=html;if(!$('mod
 function closeM(){$('modal').close()}on('close',closeM);
 function confirmM(title,detail,label,fn){modal(title,'<p>'+esc(detail)+'</p><div class="actions"><button class="btn dark" id="ok">'+label+'</button><button class="btn" id="no">Cancel</button></div>');on('ok',()=>{closeM();fn()});on('no',closeM)}
 const C=$('scene'),ctx=C.getContext('2d'),colors=['#ff702c','#29c6e7','#9371fa','#39cd92'],fields=['road','chain','offset','direction','project','lot','tester','date','surface','lighting','notes','stone'];
+// The tester for the next test, while an older one is open.
+let testerNext=null;
+function testerSet(name){testerNext=name;if(!recordId)$('tester').value=name}
 let roadMemory=null,openTime=null,img,blob,m,original,historyStack=[],active=0,scaleMode=false,points=[],view={x:0,y:0,k:1},cw=0,ch=0,zoom=1,hidden=false,drag=null,dirty=false,db,recordId=null,busy=false,records=[],objectURLs=[],loadSeq=0;
 const now=()=>{let d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)};
 const format=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—', cp=o=>JSON.parse(JSON.stringify(o)), show=p=>[(p[0]-view.x)*view.k+cw/2,(p[1]-view.y)*view.k+ch/2],source=p=>[clamp((p[0]-cw/2)/view.k+view.x,0,img.width),clamp((p[1]-ch/2)/view.k+view.y,0,img.height)];
 // Shown on the retake screen and kept with every photo, so a report from site
 // says which version it came from. Change it with every version put online.
-const APP_VERSION='28 Dec, 2';
+const APP_VERSION='29 Dec, 1';
 const persist=(k,v)=>{try{localStorage.setItem('trial:'+k,v)}catch{}},pref=k=>{try{return localStorage.getItem('trial:'+k)||''}catch{return ''}};
 function newState(name,sample){return {name,sample,vol:50,mm:100,manual:[null,null,null,null],tag:null,scale:null,ready:false,gps:null,position:'',lanes:2,centreLane:false,left:false,right:false,mixed:false,weak:[],axes:[],checked:false,mode:'auto',auto:false}}
 function snapshot(){historyStack.push(cp(m));if(historyStack.length>30)historyStack.shift();dirty=true;m.checked=false}
@@ -86,10 +89,9 @@ let touches=new Map(),pinch=0;
 C.onpointerdown=e=>{
  if(!img||busy)return;
  C.setPointerCapture(e.pointerId);let p=local(e);touches.set(e.pointerId,p);if(touches.size>1){pinch=dist(...touches.values());drag=null;return}
- let nearest=23,hit;let pts=scaleMode?points:m.axes.flat();if(!hidden)pts.forEach((pt,i)=>{let d=dist(p,show(pt));if(d<nearest){nearest=d;hit=i}});
+ let nearest=23,hit;let pts=scaleMode?points:m.axes.flat();if(scaleMode)pts.forEach((pt,i)=>{let d=dist(p,show(pt));if(d<nearest){nearest=d;hit=i}});
  drag={p};
  if(hit!==undefined){
- if(!scaleMode){if(manualComplete(m))return toast('Manual readings are active. Choose Use photo to adjust the overlay.');snapshot();active=hit>>1;drag.index=hit}
  drag.pt=pts[hit];drag.original=[...drag.pt];draw()
  }else if(scaleMode)drag.add=true
 };
@@ -104,7 +106,8 @@ C.onpointerup=C.onpointercancel=e=>{touches.delete(e.pointerId);if(drag?.add&&e.
 function stopScale(){scaleMode=false;points=[];$('scalePanel').hidden=true;$('axis').classList.add('selected');$('scale').classList.remove('selected')}
 on('scale',()=>openFrame());
 on('axis',()=>{hidden=false;stopScale();defaultView();update()});
-on('undo',()=>{if(historyStack.length){m=historyStack.pop();stopScale();setInputs()}});
+// Undo is for the readings. GPS and position are not part of it.
+on('undo',()=>{if(historyStack.length){const now=m;m=historyStack.pop();for(const k of ['gps','gpsOff','position','route','lanes','centreLane','left','right'])m[k]=now[k];dirty=true;stopScale();setInputs()}});
 on('reset',()=>{snapshot();let {axes,tag,scale,ready,weak,mm,manual,mixed,frame,mode}=cp(original);Object.assign(m,{axes,tag,scale,ready,weak,mm,manual,mixed,frame,mode,altered:false});stopScale();hidden=false;defaultView();update()});
 $('volume').oninput=()=>{m.vol=+$('volume').value;dirty=true;m.checked=false;update()};
 // The normal test: one photo for the record, then four diameters read with a
@@ -120,7 +123,7 @@ on('edit',()=>typeDiameters());
 // ruler is read without knowing them.
 function typeDiameters(ruler=false,saved=false){
  let {ds}=values(m);
- modal('Four diameters','<p>'+(ruler?'Measure across the sand with a ruler or tape, in millimetres. Measure straight across first, then turn 45° each time.':'Optional fallback for four independently measured diameters in millimetres. All four values are required.')+'</p><div class="form">'+ds.map((d,i)=>'<label>D'+(i+1)+' · '+i*45+'°<input type="number" inputmode="decimal" min="0.01" step="any" id="d'+i+'" placeholder="'+(saved?'mm':format(d))+'" value="'+(m.manual[i]??'')+'"></label>').join('')+'</div><p id="manualWarn" class="fieldWarn" role="alert"></p><div class="actions"><button class="btn dark" id="setD">Apply readings</button><button class="btn" id="allAuto">'+(ruler?'Not now':'Use photo')+'</button></div>');
+ modal('Four diameters','<p>'+(ruler?'Measure across the sand with a ruler or tape, in millimetres. Measure straight across first, then turn 45° each time.':'Optional fallback for four independently measured diameters in millimetres. All four values are required.')+'</p><div class="form">'+ds.map((d,i)=>'<label>D'+(i+1)+' · '+i*45+'°<input type="number" inputmode="decimal" min="0.01" step="any" id="d'+i+'" placeholder="'+(saved||ruler?'mm':format(d))+'" value="'+(m.manual[i]??'')+'"></label>').join('')+'</div><p id="manualWarn" class="fieldWarn" role="alert"></p><div class="actions"><button class="btn dark" id="setD">Apply readings</button><button class="btn" id="allAuto">'+(ruler?'Not now':'Use photo')+'</button></div>');
  on('setD',()=>{let vals=ds.map((_,i)=>$('d'+i).value===''?null:+$('d'+i).value);if(vals.some(x=>!(x>0&&x<10000)))return toast('Enter all four diameters in millimetres.');
   const doubt=manualDoubt(vals),button=$('setD');
   if(doubt&&button.dataset.sure!==vals.join()){button.dataset.sure=vals.join();button.textContent='Use these readings';$('manualWarn').textContent=doubt;return}
@@ -134,7 +137,7 @@ function manualDoubt(v){
 on('formula',()=>showCalculation());
 function run(mode='auto',series=null){
  let f= Math.min(1,1440/Math.max(img.width,img.height)),a=document.createElement('canvas');a.width=Math.round(f*img.width);a.height=Math.round(f*img.height);
- if(series){a.width=series.w;a.height=series.h;m.burst=series.audit;m.vol=m.synthetic?50:m.vol;m.name=m.synthetic?'Three-shot simulation':'Three-shot capture'}
+ if(series){a.width=series.w;a.height=series.h;m.burst=series.audit;m.vol=m.synthetic?50:m.vol;m.name=m.synthetic?'Three-shot simulation':series.audit.mode==='Phone photo'?'Phone photo':'Three-shot capture'}
  let g=a.getContext('2d');if(!series)g.drawImage(img,0,0,a.width,a.height);
  let res=series?series.scan:measurePhoto(g.getImageData(0,0,a.width,a.height).data,a.width,a.height,mode,false,{...m.tool,...photoView(img.width,img.height,usualLens(m.stated)?m.stated:null)});
  const convert=p=>[p[0]*img.width/a.width,p[1]*img.height/a.height];
@@ -182,13 +185,14 @@ function acceptFile(photo,sourceType,saved,series=null){
  setBackdrop(im);lift=false;$('light').classList.remove('lit');historyStack=[];active=0;hidden=false;stopScale();recordId=saved?.id||null;dirty=sourceType==='draft'||!saved&&sourceType!=='sample';
  if(saved){
  // Looking at an old test must not move the next patch to that test's road.
+ if(sourceType==='saved'){pendingPosition='';testerNext??=$('tester').value}
  if(sourceType==='saved'&&!roadMemory)roadMemory=Object.fromEntries(['road','project','lot','chain','direction'].map(k=>[k,$(k).value]));
- openTime=saved.time??null;m=cp(saved.m);original=cp(saved.original||m);fields.forEach(k=>$(k).value=saved.fields[k]||'');stoneAt=stoneKey()}
+ openTime=saved.time??saved.openTime??null;m=cp(saved.m);original=cp(saved.original||m);fields.forEach(k=>$(k).value=saved.fields[k]||'');stoneAt=stoneKey()}
  else{
  if(roadMemory?.road.trim()&&!pendingPosition)for(const k in roadMemory)$(k).value=roadMemory[k];
  roadMemory=null;openTime=null;
  m=newState(sourceType==='sample'?'IMG_6973.jpeg':photo.name||'Camera photo',sourceType==='sample');
- m.gps=gps||null;
+ m.gps=gps||null;if(sourceType==='file')m.imported=true;
  // The view the photo states for itself, for this look and any rescan.
  if(!series&&sourceType!=='sample'){const lens=photoLens(bytes);if(lens)m.stated=lens}
  m.synthetic=sourceType==='simulation';
@@ -202,7 +206,7 @@ function acceptFile(photo,sourceType,saved,series=null){
  
  let old=Object.fromEntries(fields.map(k=>[k,$(k).value]));
  fields.forEach(k=>$(k).value=!m.sample&&['project','road','chain','lot','surface','tester','direction',...(last?.welcome||again?['offset']:[]),...(again?['notes']:[])].includes(k)?old[k]:'');
- $('tester').value=$('tester').value||pref('tester');$('lighting').value=m.sample?'Mixed shade':'Unconfirmed';$('date').value=sourceType==='camera'?(series?.audit.capturedAt||now()):'';
+ $('tester').value=(testerNext??$('tester').value)||pref('tester');testerNext=null;$('lighting').value=m.sample?'Mixed shade':'Unconfirmed';$('date').value=sourceType==='camera'?(series?.audit.capturedAt||now()):'';
  if(assigned)routeAttach(m,assigned);
  if(!m.sample)stoneShow();
  run('auto',series);if(series)m.mixed=series.audit.rows.some(r=>r.mixed);if(m.mixed)$('lighting').value='Mixed shade';if(m.synthetic&&!series)$('lighting').value=['overcast','pairCloud'].includes(demoLight)?'Overcast':['shade','pairShade'].includes(demoLight)?'Mixed shade':'Direct sun';
@@ -228,7 +232,7 @@ function acceptFile(photo,sourceType,saved,series=null){
 function replace(fn){if(dirty&&!m.sample)confirmM('Replace unsaved test?','The current changes will be lost.','Replace',()=>{draftClear();fn()});else fn()}
 function example(){fetch('field.jpg').then(r=>r.blob()).then(b=>acceptFile(b,'sample')).catch(()=>toast('Example unavailable. Import a photograph.'))}
 on('sample',()=>replace(example));on('import',()=>$('file').click());
-for(let id of ['file','camera'])$(id).onchange=()=>{phoneOpen=false;cameraNote(false);let f=$(id).files[0];$(id).value='';if(!f)return;
+for(let id of ['file','camera'])$(id).onchange=()=>{phoneOpen=false;outBack=false;cameraNote(false);let f=$(id).files[0];$(id).value='';if(!f)return;
  // The camera button asked about an unsaved test before it opened the camera.
  if(id==='camera'&&!rulerNext)phoneShot(f);else replace(()=>acceptFile(f,id))};
 fields.forEach(k=>$(k).oninput=()=>{dirty=true;m.checked=false;stationUpdate();update();placeKeep()});
@@ -284,6 +288,8 @@ for(const k of ['road','project'])$(k).addEventListener('change',stoneSync);
 function stoneSet(value){
  stoneSync();$('stone').value=value;
  if(!recordId){if(stoneAt)stoneKeep(stoneAt,value);else stoneUnnamed={value,used:false}}
+ // The newest test on the road: the next patches take the new size straight away.
+ else if(stoneRoads()[stoneKey()]?.last===recordId)stoneKeep(stoneKey(),value,recordId);
  if(!m.welcome){dirty=true;m.checked=false}
  update();stonePaint()
 }
@@ -323,18 +329,28 @@ function stoneFirst(go){
  stonePick(next);
  $('body').insertAdjacentHTML('beforeend','<button class="textBtn" id="stoneSkip">Not now</button>');on('stoneSkip',next)
 }
-for(const id of ['stoneHome','stoneLine'])on(id,()=>{if(!busy)stonePick()});
+for(const id of ['stoneHome','stoneLine'])on(id,()=>{
+ if(busy)return;
+ // On a saved test with nothing else changed, the new size is saved at once.
+ const clean=recordId&&!dirty,was=$('stone').value;
+ stonePick(()=>{closeM();if(clean&&recordId&&$('stone').value!==was&&values(m).depth)commitRecord(false)})
+});
 for(const id of ['guideHome','guideLine'])on(id,()=>{if(!busy)guidePick()});
+// Every spot of the cross-section, left to right: what is saved, and its short name.
+function laneSpots(s){
+ const out=[],lane=(name,spots)=>out.push({name,spots:spots.map(p=>[name+' · '+p,p])}),shoulder=name=>out.push({name,side:true,spots:[[name+' shoulder','SH']]});
+ if(s.left)shoulder('Left');
+ for(let j=0;j<s.lanes;j++)if(s.centreLane&&j===(s.lanes-1)/2)lane('Centre lane',['Left WP','Diff','Right WP']);else lane('Lane '+(j+1),j<s.lanes/2?['Left WP','Diff','Right WP']:['Right WP','Diff','Left WP']);
+ if(s.right)shoulder('Right');
+ return out
+}
 function roadView(){
  if(typeof routePaint==='function')routePaint();
  let gps=m.gps;
  $('gps').textContent=m.welcome?(pref('autoGPS')==='0'?'GPS off in preferences':'GPS requested on capture'):gps?gps.lat.toFixed(6)+', '+gps.lon.toFixed(6)+' · '+gps.source+(gps.acc?' · ±'+Math.round(gps.acc)+' m':''):'No GPS attached';
- if(gps){let b=document.createElement('button');b.className='textBtn';b.style.marginLeft='12px';b.textContent='Remove';b.onclick=()=>{m.gps=null;dirty=true;m.checked=false;roadView();update()};$('gps').append(b)}
+ if(gps){let b=document.createElement('button');b.className='textBtn';b.style.marginLeft='12px';b.textContent='Remove';b.onclick=()=>{m.gps=null;m.gpsOff=true;dirty=true;m.checked=false;roadView();update()};$('gps').append(b)}
  if(m.route)return routeReview();
- let s='',lane=(name,positions,side=false)=>{s+='<div class="lane '+(side?'side':'')+'"><small>'+name+'</small><div>'+positions.map(p=>{let val=side?name+' shoulder':name+' · '+p;return '<button data-position="'+val+'" class="'+(m.position===val?'sel':'')+'">'+p+'</button>'}).join('')+'</div></div>'};
- if(m.left)lane('Left',['SH'],true);
- for(let j=0;j<m.lanes;j++)if(m.centreLane&&j===(m.lanes-1)/2)lane('Centre lane',['Left WP','Diff','Right WP']);else lane('Lane '+(j+1),j<m.lanes/2?['OWP','Diff','IWP']:['IWP','Diff','OWP']);
- if(m.right)lane('Right',['SH'],true);
+ const s=laneSpots(m).map(l=>'<div class="lane '+(l.side?'side':'')+'"><small>'+l.name+'</small><div>'+l.spots.map(([val,p])=>'<button data-position="'+val+'" class="'+(m.position===val?'sel':'')+'">'+p+'</button>').join('')+'</div></div>').join('');
  $('profile').innerHTML=s;$('profile').querySelectorAll('button').forEach(b=>b.onclick=()=>{pendingPosition='';m.position=m.position===b.dataset.position?'':b.dataset.position;dirty=true;m.checked=false;roadView();update()});
  stationUpdate();$('roadstatus').textContent=m.position||'Select the test position facing increasing chainage.'
 }
@@ -394,10 +410,10 @@ async function getGPS(fix,auto=false){
  $('locate').disabled=false;
  if(!result)return toast(locationHelp());
  m.gps=result;dirty=true;m.checked=false;roadView();update();
- toast(recordId?'GPS attached. Tap Update test to keep it.':m.position?'GPS saved with this test.':'GPS saved. Now select the road position.')
+ toast(recordId?'GPS attached. Tap Update test to keep it.':!values(m).depth?'GPS found.':m.position?'GPS will be saved with this test.':'GPS found. Now select the road position.')
 }
 on('locate',()=>{if(m.sample)return toast('Example photo has no GPS. Use a field photo.');confirmM('Attach current GPS?','Only use your current position if you are at this patch. This replaces any photo GPS.','Use current GPS',getGPS)});
-on('user',()=>{modal('Field preferences','<label>Tester name<input id="operator" placeholder="Your name"></label><p><label><input id="geo" type="checkbox"> Request GPS on new camera captures</label></p><p><label><input id="autoShot" type="checkbox"> Take the photos by itself when lined up over the spreader</label></p><p>Use Import photo for historical images. Missing GPS stays blank. Records are stored in this browser.</p><button class="btn dark" id="pref">Save preferences</button>');$('operator').value=pref('tester');$('geo').checked=pref('autoGPS')!=='0';$('autoShot').checked=pref('autoShot')!=='0';on('pref',()=>{persist('tester',$('operator').value);persist('autoGPS',$('geo').checked?'1':'0');persist('autoShot',$('autoShot').checked?'1':'0');if(!m.sample&&!$('tester').value)$('tester').value=pref('tester');if(m.welcome)roadView();initials();closeM()})});
+on('user',()=>{modal('Field preferences','<label>Tester name<input id="operator" placeholder="Your name"></label><p><label><input id="geo" type="checkbox"> Request GPS on new camera captures</label></p><p><label><input id="autoShot" type="checkbox"> Take the photos by itself when lined up over the spreader</label></p><p>Use Import photo for historical images. Missing GPS stays blank. Records are stored in this browser.</p><button class="btn dark" id="pref">Save preferences</button>');$('operator').value=pref('tester');$('geo').checked=pref('autoGPS')!=='0';$('autoShot').checked=pref('autoShot')!=='0';on('pref',()=>{if($('operator').value!==pref('tester'))testerSet($('operator').value);persist('tester',$('operator').value);persist('autoGPS',$('geo').checked?'1':'0');persist('autoShot',$('autoShot').checked?'1':'0');if(!m.sample&&!$('tester').value)$('tester').value=pref('tester');if(m.welcome)roadView();initials();closeM()})});
 function initials(){$('user').textContent=pref('tester').trim().split(/\s+/).map(x=>x.charAt(0)).slice(0,2).join('').toUpperCase()||'?'}
 on('guide',()=>openFrame());
 on('storage',()=>modal('On this device','<p>This private app processes photos in your browser. Saved tests and original photos remain in this browser on this device. Clearing site data can remove them.</p><p>Use the test register to export CSV readings and print individual reports. Keep your original photos separately.</p>'));
@@ -443,7 +459,9 @@ function draftWrite(value){
   const tx=await storeTx('drafts','readwrite');
   await new Promise((ok,bad)=>{const tab=tx.objectStore('drafts');v?tab.put(v,'current'):tab.delete('current');tx.oncomplete=ok;tx.onabort=tx.onerror=()=>bad(tx.error)})
  };
- draftChain=draftChain.catch(()=>{}).then(()=>value?photoWrite(value,write):write(null));
+ // Always as bytes: Safari cannot open a photo file again once it has been moved
+ // from one place in the storage to another, and a draft is moved at every start.
+ draftChain=draftChain.catch(()=>{}).then(async()=>write(value?await photoPack(value,true):null));
  return draftChain
 }
 function draftSave(){
@@ -451,49 +469,77 @@ function draftSave(){
  if(!m||m.sample||!blob||!dirty)return;
  // A failed three-shot capture is retaken, not recovered.
  if(!recordId&&m.burst&&!values(m).depth&&photoGate(m)!=='spacing')return;
- draftWrite({id:recordId,blob,original,m:cp(m),fields:Object.fromEntries(fields.map(k=>[k,$(k).value])),at:Date.now()}).catch(()=>{})
+ draftWrite({id:recordId,openTime,blob,original,m:cp(m),fields:Object.fromEntries(fields.map(k=>[k,$(k).value])),at:Date.now()}).catch(()=>{})
 }
 function draftSoon(){if(dirty&&m&&!m.sample&&blob&&!draftTimer)draftTimer=setTimeout(draftSave,350)}
 function draftClear(){clearTimeout(draftTimer);draftTimer=0;draftWrite(null).catch(()=>{})}
-// An unsaved test found at the start gets its own place, so the next photo can
-// never write over it. It stays until it is opened or discarded.
-const draftKept='kept';let keptDraft=null;
-async function draftHold(){
- const tx=await storeTx('drafts','readwrite');
+// Every unsaved test found at the start gets its own place, so the next photo can
+// never write over it. They stay until they are opened or discarded, oldest first.
+const draftKept='kept';let keptDraft=null,keptDrafts=[];
+async function draftList(){
+ const tx=await storeTx('drafts','readonly');
  return new Promise((ok,bad)=>{
-  const tab=tx.objectStore('drafts'),kept=tab.get(draftKept),current=tab.get('current');let found=null;
-  current.onsuccess=()=>{
-   found=kept.result||null;
-   if(!found&&photoSize(current.result)){found=current.result;tab.put(found,draftKept);tab.delete('current')}
-  };
-  tx.oncomplete=()=>ok(found);tx.onabort=tx.onerror=()=>bad(tx.error)
+  const tab=tx.objectStore('drafts'),keys=tab.getAllKeys(),rows=tab.getAll();
+  tx.oncomplete=()=>ok(keys.result.map((key,i)=>({key,draft:rows.result[i]})).filter(x=>(x.key==='current'||String(x.key).startsWith(draftKept))&&photoSize(x.draft)));
+  tx.onabort=tx.onerror=()=>bad(tx.error)
  })
 }
-// Opened: it becomes the test being worked on. Discarded: it is removed. A
-// second unsaved test takes its place, to be offered next.
+// Moves a draft to another place, unless it has been written again meanwhile.
+async function draftMove(from,to,draft){
+ const packed=await photoPack(photoOpen(draft),true),tx=await storeTx('drafts','readwrite');
+ return new Promise((ok,bad)=>{
+  const tab=tx.objectStore('drafts'),now=tab.get(from);
+  now.onsuccess=()=>{if(now.result&&now.result.at===draft.at){tab.put(packed,to);tab.delete(from)}};
+  tx.oncomplete=()=>ok(packed);tx.onabort=tx.onerror=()=>bad(tx.error)
+ })
+}
+async function draftHold(){
+ const found=await draftList(),current=found.find(x=>x.key==='current');
+ if(current){
+  const taken=new Set(found.map(x=>x.key));let key=draftKept;
+  for(let n=2;taken.has(key);n++)key=draftKept+'-'+n;
+  current.draft=await draftMove('current',key,current.draft);current.key=key
+ }
+ return found.sort((a,b)=>(a.draft.at||0)-(b.draft.at||0))
+}
+// A test that came back by itself from the safety net is not offered again.
+const draftsBack=new Set();
+async function draftSettle(){
+ for(const x of [...keptDrafts]){
+  const stamp=x.draft.id?0:x.draft.m?.burst?.arrived;
+  if(!draftsBack.has(x.draft.at)&&!(stamp&&records.some(r=>values(r.m).depth&&r.m.burst?.arrived===stamp)))continue;
+  const tx=await storeTx('drafts','readwrite');
+  await new Promise((ok,bad)=>{tx.objectStore('drafts').delete(x.key);tx.oncomplete=ok;tx.onabort=tx.onerror=()=>bad(tx.error)});
+  draftShow(keptDrafts.filter(y=>y!==x))
+ }
+}
+function draftShow(list){keptDrafts=list;keptDraft=list[0]?.draft||null;fieldStatus()}
+// Opened: it becomes the test being worked on. Discarded: it is removed.
 async function draftRelease(open){
  await draftChain.catch(()=>{});
- const tx=await storeTx('drafts','readwrite');
- keptDraft=await new Promise((ok,bad)=>{
-  const tab=tx.objectStore('drafts'),current=tab.get('current');let next=null;
-  current.onsuccess=()=>{
-   next=photoSize(current.result)?current.result:null;
-   if(next)tab.put(next,draftKept);else tab.delete(draftKept);
-   if(open)tab.put(keptDraft,'current');else tab.delete('current')
-  };
-  tx.oncomplete=()=>ok(next);tx.onabort=tx.onerror=()=>bad(tx.error)
- });
- fieldStatus()
+ const [first,...rest]=keptDrafts;if(!first)return;
+ const left=(await draftList()).find(x=>x.key==='current');
+ if(left){
+  const taken=new Set(keptDrafts.map(x=>x.key));let key=draftKept;
+  for(let n=2;taken.has(key);n++)key=draftKept+'-'+n;
+  rest.push({key,draft:await draftMove('current',key,left.draft)})
+ }
+ if(open)await draftMove(first.key,'current',first.draft);
+ else{
+  const tx=await storeTx('drafts','readwrite');
+  await new Promise((ok,bad)=>{tx.objectStore('drafts').delete(first.key);tx.oncomplete=ok;tx.onabort=tx.onerror=()=>bad(tx.error)})
+ }
+ draftShow(rest)
 }
 async function draftRecover(){
- try{keptDraft=await draftHeld}catch{return}
- fieldStatus();draftOffer()
+ try{draftShow(await draftHeld);await draftSettle()}catch{return}
+ draftOffer()
 }
 function draftOffer(){
  const d=photoOpen(keptDraft);
  if(!d?.blob?.size||!m?.welcome||busy||captureSession)return;
  modal('Unsaved test found','<p>SandPatch closed before this test was saved'+(d.at?' ('+esc(new Date(d.at).toLocaleString('en-AU',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}))+')':'')+'.</p><p><b>'+esc([d.fields.road,d.m.position].filter(Boolean).join(' · ')||'No position recorded')+'</b></p><div class="actions"><button class="btn primary" id="draftOpen">Open it</button><button class="btn" id="draftDrop">Discard</button></div>');
- on('draftOpen',async()=>{closeM();try{await draftRelease(true)}catch{return toast('Could not open it. Close the app, open it again and retry.')}acceptFile(d.blob,'draft',d)});
+ on('draftOpen',async()=>{closeM();try{await draftRelease(true)}catch{return toast('Could not open it. Close the app, open it again and retry.')}const kept=routeDraft(d);acceptFile(kept.blob,'draft',kept)});
  on('draftDrop',()=>confirmM('Discard this test?','Its photo and readings will be removed. This cannot be undone.','Discard',()=>draftRelease(false).catch(()=>toast('Could not discard it.'))))
 }
 on('save',()=>saveRecord());on('save2',()=>saveRecord());
@@ -519,8 +565,10 @@ function deleteTest(r){
   try{
    if(keptRows.has(r.id))return toast('This photo is still being stored. Try again in a moment.');
    const bytes=await photoRead(r.blob);
-   await storeData('delete',r.id);if(recordId===r.id)recordId=null;
-   lastDeleted=bytes?{...r,blob:photoMade(bytes,r.blob.type)}:null;await refreshBook();openLog()
+   await storeData('delete',r.id);oddAsked.delete(r.id);oddTwins.delete(r.id);
+   lastDeleted=bytes?{...r,blob:photoMade(bytes,r.blob.type)}:null;
+   if(recordId===r.id){draftClear();homeScreen()}
+   await refreshBook();openLog()
   }catch{toast('Could not delete test.')}
  })
 }
@@ -528,7 +576,12 @@ async function undoDelete(){
  const r=lastDeleted;if(!r||busy)return;
  try{
   if(await storeData('get',r.id))return toast('That spot has a new test by now. Delete the new one first to bring this one back.');
-  await storeRow('add',r);lastDeleted=null;await refreshBook();openLog();toast('Test is back.')
+  const s=r.m.route,plan=s&&routeStore.plans.find(p=>p.id===s.id);
+  // A moved test keeps its first name, so look at the spot itself as well.
+  if(s&&values(r.m).depth&&records.some(x=>x.id!==r.id&&!x.m.sample&&x.m.route?.id===s.id&&x.m.route.key===s.key&&values(x.m).depth))return toast('That spot has a new test by now. Delete the new one first to bring this one back.');
+  // Finish day and the backup reminder only look at tests newer than the last file.
+  if(r.time<=Math.max(dayAt(),+pref(backupKey)||0))r.time=Date.now();
+  await storeRow('add',r);lastDeleted=null;await refreshBook();if(plan?.fixed)await routeFollow(plan);openLog();toast('Test is back.')
  }catch(e){console.error(e);toast('Could not bring the test back. Try again.')}
 }
 function paintDeleted(){
@@ -542,7 +595,7 @@ async function openLog(){
 on('register',openLog);$('query').oninput=()=>{clearTimeout(logTimer);logTimer=setTimeout(()=>{logShown=60;renderLog()},180)};
 function dataRow(r){
  let {m,fields:{stone='',...f}}=r,v=values(m);
- return {id:r.id,status:status(r),capture_mode:m.burst?.mode||'Single photo',burst_status:m.burst?compareBurst(m.burst.rows,m.vol).reason:'',max_axis_range_mm:m.burst&&v.depth&&!v.hand?format(Math.max(...(compareBurst(m.burst.rows,m.vol).spread||[])),3):'',depth_range_mm:m.burst&&v.depth&&!v.hand?format(compareBurst(m.burst.rows,m.vol).depthRange,3):'',...f,stop_no:m.route?.chain===''?m.route.station+1:'',chain_source:m.route?(m.route.chain===''?'Numbered stop':'Run plan'):'',position:m.position,existing_stone_mm:stoneSize(stone),existing_surface:stoneSurface(stone),texture_1dp_mm:texture1(v.depth),lat:m.gps?.lat,lon:m.gps?.lon,gps_source:m.gps?.source,accuracy_m:m.gps?.acc,gps_time:m.gps?.at,volume_mL:m.vol,...toolColumns(m.tool),...Object.fromEntries(v.ds.map((v,i)=>['D'+(i+1)+'_mm',format(v,3)])),mean_mm:format(v.mean,3),spreader_mean_mm:spreaderMean(m)?format(spreaderMean(m),3):'',spreader_uncorrected_mm:spreaderPlain(m)?format(spreaderPlain(m),3):'',spreader_correction:spreaderPlain(m)&&photoTrim.spreader!==1?'x '+photoTrim.spreader:'',MTD_mm:format(v.depth,3),manual_axes:m.manual.map((x,i)=>x?'D'+(i+1):'').filter(Boolean).join(' '),scale:v.hand?'Manual':m.frame?.valid?(m.frame.spreader?'Spreader in the patch':m.frame.compact?'Two 64 mm targets':'340 mm frame'):'Unverified',frame_error_mm:format(m.frame?.residual,2),source:v.hand?'Manual':v.depth?m.frame?.spreader?'Spreader photo (not proven)':'Photo (experimental)':'Withheld',reason:v.hand?'':v.gate,lighting_mode:m.mode,photo:m.name}
+ return {id:r.id,status:status(r),capture_mode:m.burst?.mode||'Single photo',burst_status:m.burst?compareBurst(m.burst.rows,m.vol).reason:'',max_axis_range_mm:m.burst&&v.depth&&!v.hand?format(Math.max(...(compareBurst(m.burst.rows,m.vol).spread||[])),3):'',depth_range_mm:m.burst&&v.depth&&!v.hand?format(compareBurst(m.burst.rows,m.vol).depthRange,3):'',...f,stop_no:m.route?.chain===''?m.route.station+1:'',chain_source:m.route?(m.route.chain===''?'Numbered stop':'Run plan'):'',position:m.position,existing_stone_mm:stoneSize(stone),existing_surface:stoneSurface(stone),texture_1dp_mm:v.depth?texture1(listReading(r).texture):'',lat:m.gps?.lat,lon:m.gps?.lon,gps_source:m.gps?.source,accuracy_m:m.gps?.acc,gps_time:m.gps?.at,volume_mL:m.vol,...toolColumns(m.tool),...Object.fromEntries(v.ds.map((v,i)=>['D'+(i+1)+'_mm',format(v,3)])),mean_mm:format(v.mean,3),spreader_mean_mm:spreaderMean(m)?format(spreaderMean(m),3):'',spreader_uncorrected_mm:spreaderPlain(m)?format(spreaderPlain(m),3):'',spreader_correction:spreaderPlain(m)&&photoTrim.spreader!==1?'x '+photoTrim.spreader:'',MTD_mm:format(v.depth,3),manual_axes:m.manual.map((x,i)=>x?'D'+(i+1):'').filter(Boolean).join(' '),scale:v.hand?'Manual':m.frame?.valid?(m.frame.spreader?'Spreader in the patch':m.frame.compact?'Two 64 mm targets':'340 mm frame'):'Unverified',frame_error_mm:format(m.frame?.residual,2),source:v.hand?'Manual':v.depth?m.frame?.spreader?'Spreader photo (not proven)':'Photo (experimental)':'Withheld',reason:v.hand?'':v.gate,lighting_mode:m.mode,photo:m.name}
 }
 on('csv',()=>{
  const rows=filtered().filter(r=>!r.m.sample&&values(r.m).depth),checks=checkColumn(rows),arr=rows.map(r=>({...dataRow(r),please_check:checks.get(r.id)||''}));if(!arr.length)return;

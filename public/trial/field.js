@@ -59,7 +59,8 @@ function paintResult(){
  $('mean').textContent=range?'About '+format(mean,0)+' mm, '+range.least+' to '+range.most:mean?format(mean)+' mm':'—';
  const labels=hand?['4 manual readings','Photo kept as record']:plain?['Photo kept','Type 4 readings']:[m.frame?.spreader?(m.frame.valid?'Spreader read':'Spreader not read'):nMarks+' / '+(m.frame?.compact||!nMarks?2:8)+' targets',m.ready?(8-weak.length)+' / 8 edges':'Edges unclear'];
  $('checks').innerHTML=labels.map((s,i)=>'<button data-check="'+i+'" class="'+(hand||(i?m.ready&&!weak.length&&!m.altered:m.frame?.valid)?'good':'bad')+'">'+icon(hand||(i?m.ready&&!weak.length&&!m.altered:m.frame?.valid)?'check':'warn')+s+'</button>').join('');
- $('auto').hidden=!m.frame?.valid&&!m.burst;$('scale').hidden=$('auto').hidden||!!m.frame?.spreader;
+ // On a saved test it would open the camera and file the photo at the next spot.
+ $('auto').hidden=!!recordId||!m.frame?.valid&&!m.burst;$('scale').hidden=!m.frame?.valid&&!m.burst||!!m.frame?.spreader;
  $('checks').children[0].onclick=plain?()=>typeDiameters(true):hand?()=>$('edit').click():m.frame?.spreader?showScale:openFrame;
  $('checks').children[1].onclick=plain?()=>typeDiameters(true):hand?showCalculation:()=>inspectAxis(weak.length?weak[0]>>1:active);
  $('readings').innerHTML=ds.map((v,i)=>{
@@ -69,10 +70,10 @@ function paintResult(){
  }).join('');
  $('readings').querySelectorAll('button').forEach(b=>b.onclick=()=>inspectAxis(+b.dataset.num));
  const bySpreader=spreaderMean(m);
- let message=hand?'Calculated from four manually entered diameters.'+(bySpreader?' '+spreaderGap(bySpreader,mean):''):range?sandWords(m):clear&&bySpreader?spreaderDoubt:m.synthetic&&clear?'Simulation only. This result is excluded from field records.':m.burst&&!clear&&!hand&&gate==='incomplete'?'An image failed the checks. Open the three-frame details and retake.':m.altered?'Adjusted guides are for inspection only. Rescan to check the original photo.':info[1];
+ let message=hand?'Calculated from four manually entered diameters.'+(bySpreader?' '+spreaderGap(bySpreader,mean):''):range?sandWords(m):clear&&bySpreader?spreaderDoubt:m.synthetic&&clear?'Simulation only. This result is excluded from field records.':m.burst&&!clear&&!hand&&gate==='incomplete'?'An image failed the checks. Open the three-frame details and retake.':m.altered?'The guides were moved, so no depth is given. Tap here to put them back.':info[1];
  $('alert').innerHTML=icon(clear?'info':'warn')+'<span>'+message+'</span>';
  $('alert').classList.toggle('clear',clear);
- $('alert').onclick=()=>plain?typeDiameters(true):hand||clear?showCalculation():m.altered?$('auto').click():m.burst&&gate!=='spacing'?showBurst():m.frame?.spreader?showScale():openFrame();
+ $('alert').onclick=()=>plain?typeDiameters(true):hand||clear?showCalculation():m.altered?$('reset').click():m.burst&&gate!=='spacing'?showBurst():m.frame?.spreader?showScale():openFrame();
  $('hint').innerHTML=icon('move')+'<span>Tap a diameter to inspect both edges. Pinch or scroll to zoom.</span>';
  $('save').lastChild.textContent=$('save2').lastChild.textContent=m.sample?(m.synthetic?'Try another scan':'Start field test'):recordId?'Update test':clear?'Save test':'Save draft';
  $('save').onclick=()=>m.sample?(m.synthetic?demoMenu():startTest()):saveRecord();
@@ -223,10 +224,12 @@ async function commitRecord(next){
  const row={id:recordId||'SP-'+Date.now().toString(36).toUpperCase(),time:Date.now(),blob,original,m:{...cp(m),checked,design:guideOf(guideHere())},fields:Object.fromEntries(fields.map(k=>[k,$(k).value]))};
  closeM();
  try{
- const old=records.find(r=>r.id===row.id);
- await verifiedPut(row);draftClear();stoneSaved(row,!recordId);records=[row,...records.filter(r=>r.id!==row.id)];syncExcel();m.checked=checked;dirty=false;recordId=row.id;update();stationUpdate();
+ const old=records.find(r=>r.id===row.id),was=row.id;
+ await verifiedPut(row);if(values(row.m).depth)failedShots=0;
+ for(const id of new Set([was,row.id])){const k=keptRows.get(id);if(k){keptRows.delete(id);keptDrop(id,k.note)}}
+ draftClear();stoneSaved(row,!recordId);records=[row,...records.filter(r=>r.id!==row.id)];syncExcel();m.checked=checked;dirty=false;recordId=row.id;update();stationUpdate();
  const odd=oddCheck(row,old);
- if(next&&row.m.route&&values(row.m).depth)savedFeedback(row,odd);else if(next&&!odd)nextPatch();else if(values(row.m).depth)savedFeedback(row,odd);else toast('Retake saved. No depth recorded.')
+ if(values(row.m).depth)savedFeedback(row,odd);else toast('Retake saved. No depth recorded.')
  }catch(e){
   if(e?.told||!values(row.m).depth){draftSave();toast(e?.told?e.message:'Not saved yet. Keep this screen open and try again.');return}
   console.error('Save',e);await keptHold(row,!!recordId,e);records=[row,...records.filter(r=>r.id!==row.id)];
@@ -244,5 +247,6 @@ function showStats(rows){
 $('filters').querySelectorAll('button').forEach(b=>b.onclick=()=>{
  filter=b.dataset.filter;$('filters').querySelectorAll('button').forEach(t=>t.classList.toggle('selected',t===b));renderLog()
 });
-for(const id of ['file','camera'])$(id).oncancel=()=>{pendingPosition='';rulerNext=false};
+// Closing the camera keeps the position that was chosen for the next photo.
+for(const id of ['file','camera'])$(id).oncancel=()=>{rulerNext=false;if(pendingPosition)toast('No photo taken. Next: '+pendingPosition)};
 initials();

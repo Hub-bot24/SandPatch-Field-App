@@ -2,6 +2,7 @@
 let offlineReady=false;
 function homeScreen(){
  ++loadSeq;$('locate').disabled=false;const last=m;
+ if(testerNext!==null){$('tester').value=testerNext;testerNext=null}
  if(roadMemory){for(const k in roadMemory)$(k).value=roadMemory[k];roadMemory=null}
  m=newState('New test',true);m.welcome=true;m.vol=currentTool().vol;
  if(last){m.lanes=last.lanes;m.centreLane=last.centreLane;m.left=last.left;m.right=last.right}
@@ -22,7 +23,7 @@ async function verifiedPut(row,retry=false){
  // Another window may have changed this test since it was opened here.
  if(row.id===recordId&&openTime){
   const now=await storeData('get',row.id);
-  if(now&&now.time!==openTime&&!sameSaved(now,row))throw saveError('This test was changed in another window. Open it again from Register, then make your change.')
+  if(now&&now.time!==openTime&&!sameSaved(now,row))throw saveError('This test was changed in another window, or after this edit was started. Open it again from Register, then make your change.')
  }
  if(s){
   if(!routeMatches(row,s))throw saveError('The road or chainage no longer matches the run. Open the unsaved test from the start screen.');
@@ -58,7 +59,8 @@ function connectionLabel(){
 // Install the offline copy without being asked. A new version waits until the
 // start screen is showing, so an update never interrupts a test.
 let updateReady=null;
-function updateIdle(){return !!m?.welcome&&!busy&&!captureSession&&!phoneOpen&&!$('modal').open&&!$('outcome').open}
+let restoring=false;
+function updateIdle(){return !!m?.welcome&&!restoring&&!keptRows.size&&!lastDeleted&&$('log').hidden&&!busy&&!captureSession&&!phoneOpen&&!$('modal').open&&!$('outcome').open}
 function applyUpdate(){
  if(!updateReady||!updateIdle())return;
  const w=updateReady;updateReady=null;
@@ -180,17 +182,20 @@ async function restore(file){
  }
  if($('mt').textContent!=='Check backup'||!$('modal').open)return;
  confirmM('Restore backup?',fresh.length+' new tests, '+newRuns.length+' road runs and '+(empty?profiles.list:newTools).length+' spreaders. '+(rows.length-fresh.length)+' existing tests skipped. Existing records stay unchanged.','Restore',async()=>{
+ if(restoring)return;restoring=true;
+ modal('Restoring','<p id="restoreNow2" role="status">Bringing back '+fresh.length+' tests. Keep the app open.</p>');let back=0;
  try{
  // Each photo is copied out of the backup file before it is stored. Safari
  // keeps the whole file for a piece of one, and the photo no longer opens once
  // the app has been closed. One at a time, so a big backup fits in memory.
- for(const r of fresh)await storeData('add',await photoPack({...r,blob:photoMade(await r.blob.arrayBuffer(),r.blob.type)}));
+ for(const r of fresh){await storeData('add',await photoPack({...r,blob:photoMade(await r.blob.arrayBuffer(),r.blob.type)}));if($('restoreNow2'))$('restoreNow2').textContent='Bringing back test '+ ++back+' of '+fresh.length+'. Keep the app open.'}
  if(newRuns.length)routeWrite({...routeStore,plans:[...routeStore.plans,...newRuns]});
  await refreshBook();
  if(!fresh.every(r=>records.some(t=>t.id===r.id&&t.blob.size===r.blob.size)))throw Error();
  persistKit(empty?profiles:{...toolsDB,list:[...toolsDB.list,...newTools],history:[...(toolsDB.history||[]),...(profiles.history||[]).filter(t=>newTools.some(d=>d.id===t.id))]});
  drawTools();stationUpdate();if(!$('log').hidden)renderLog();toast('Restored '+fresh.length+' tests. Existing tests preserved.')
  }catch{await refreshBook().catch(()=>{});toast('Restore incomplete. Check the register and available storage, then restore again.')}
+ finally{restoring=false;if($('mt').textContent==='Restoring'&&$('modal').open)closeM()}
  })
  }catch{modal('Backup could not be verified','<p>No records imported. Select an intact SandPatch backup or Finish day ZIP from this app.</p>')}
 }
@@ -224,14 +229,15 @@ function fieldStatus(){
  const items=[];
  const unsafe=keptUnsafe();
  if(keptRows.size)items.push(['kept',unsafe?unsafe+(unsafe===1?' test':' tests')+' NOT stored. Keep open':'Photo not stored yet. Keep open','warn']);
- if(keptDraft)items.push(['draft','1 unsaved test','warn']);
+ if(keptDraft)items.push(['draft',keptDrafts.length+' unsaved test'+(keptDrafts.length===1?'':'s'),'warn']);
  if(arrivedPhotos.length)items.push(['arrived',arrivedPhotos.length+(arrivedPhotos.length===1?' photo':' photos')+' not measured','warn']);
+ const lost=placeLeft().length;if(lost)items.push(['place',lost+(lost===1?' test needs':' tests need')+' a position','warn']);
  if(photoPrivate)items.push(['private','Private tab: tests are lost when closed','warn']);
  else if(isApple()&&!isPhoneApp())items.push(['install','Add to Home Screen first','warn']);
  items.push(['offline',offlineReady?'Works with no signal':'Not ready for no signal',offlineReady?'good':'warn']);
  dayPaint();
  box.innerHTML=items.map(([k,text,kind])=>'<button data-state="'+k+'" class="'+kind+'">'+esc(text)+'</button>').join('');
- box.querySelectorAll('button').forEach(b=>b.onclick=({install:installHelp,draft:draftOffer,arrived:arrivedOffer,private:privateHelp,kept:()=>{toast('Trying again…');keptRetry()}})[b.dataset.state]||storageMenu)
+ box.querySelectorAll('button').forEach(b=>b.onclick=({install:installHelp,draft:draftOffer,place:placeSort,arrived:arrivedOffer,private:privateHelp,kept:()=>{toast('Trying again…');keptRetry()}})[b.dataset.state]||storageMenu)
 }
 function storageMenu(){
  modal('Device & backups','<h3>Offline access</h3><p id="offlineStatus"></p><button id="prepareOffline" class="btn full">'+(offlineReady?'Recheck offline files':'Prepare for offline use')+'</button><h3>Protect your records</h3><p>Tests, photos, road runs and profiles stay in this browser. Clearing site data or losing this device can remove them. Finish day on the start screen saves your form, the photos and a backup in one file.</p><div class="actions"><button class="btn dark" id="backupNow">Save backup</button><button class="btn" id="restoreNow">Restore backup</button></div><p id="backupMsg" role="status">Restore takes a backup or a Finish day ZIP, straight from where you saved it. Only restore your own files.</p><p class="toolNote">Excel includes every saved test. Download a fresh copy after changes. Use Export job for Excel and photos together. Keep a separate backup to restore the app.</p>');
@@ -244,8 +250,10 @@ on('begin',openScanner);on('rulerStart',rulerTest);on('choose',()=>$('file').cli
 on('goHome',()=>{if(!busy)replace(homeScreen)});
 checkOffline();autoOffline();placeRestore();
 homeScreen();
+// The start screen is painted and its buttons work: take the cover off.
+document.body?.classList?.add('opened');
 // Before anything can be photographed, so a new test never replaces it.
-const draftHeld=draftHold();draftHeld.catch(()=>{});
+const draftHeld=draftHold();draftChain=draftHeld;draftHeld.catch(()=>{});
 window.addEventListener('pagehide',draftSave);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)draftSave()});
 

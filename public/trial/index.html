@@ -1,19 +1,40 @@
 <!doctype html>
 <html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#102232"><title>SandPatch TEST</title><meta name="robots" content="noindex"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="SandPatch TEST"><meta name="apple-mobile-web-app-status-bar-style" content="black"><meta name="format-detection" content="telephone=no"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="field.css"><link rel="stylesheet" href="premium.css"></head>
 <body>
+<script>
+// Until the last script has run the page has no working buttons, so it stays
+// covered. A start that stops part way is opened again by itself, once.
+(()=>{
+ let done=false;
+ const page=document.body.classList;
+ // A file that did not load, or stopped while starting, leaves buttons dead.
+ window.addEventListener('error',e=>{if(e.target.tagName==='SCRIPT'||e.target===window&&!page.contains('opened'))page.add('failed')},true);
+ const stuck=()=>{
+  if(done||page.contains('opened')&&!page.contains('failed'))return;
+  done=true;
+  if(performance.getEntriesByType('navigation')[0]?.type!=='reload')return location.reload();
+  document.getElementById('openingText').textContent='SandPatch did not open fully. Your saved tests are not touched.';
+  const again=document.getElementById('openingAgain');again.hidden=false;again.onclick=()=>location.reload()
+ };
+ window.addEventListener('load',()=>setTimeout(stuck,1500));
+ setTimeout(stuck,20000)
+})();
+</script>
 <header><div class="wrap bar"><div class="brand"><svg width="40" height="40" viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="11" fill="#ff823d"/><g stroke="#112435" stroke-width="2.5"><circle cx="20" cy="20" r="11"/><path d="M20 5v7m0 16v7M5 20h7m16 0h7M13 27l14-14"/></g></svg>SandPatch</div>
 <nav><button id="analyse" class="on" data-i="scan">Field</button><button id="register" data-i="book">Register</button><button id="equipment" data-i="tool">Spreaders</button><button id="guide" data-i="frame" hidden>Targets</button></nav>
 <div class="profile"><button id="storage" data-i="drive"><span id="network">Device storage</span></button><button id="user" aria-label="Tester and preferences">?</button></div></div></header>
-<div class="trialBar"><b>TEST VERSION</b> Separate from your live app. Spreader readings are not proven yet. Version 28 Dec, 2.</div><main class="wrap">
+<div id="opening" role="status"><p id="openingText">Opening SandPatch…</p><button class="btn primary full" id="openingAgain" type="button" hidden>Open again</button></div>
+<div id="loading" role="status" hidden>Reading photograph…</div>
+<div class="trialBar"><b>TEST VERSION</b> Separate from your live app. Spreader readings are not proven yet. Version 29 Dec, 1.</div><main class="wrap">
 <section id="work" class="starting">
-<div id="routePanel" hidden><div class="row"><b id="routeLabel"></b><button id="routeOptions" class="textBtn">Manage run</button></div><strong id="routeNow" aria-live="polite"></strong><div id="routeHint"></div><div id="routeStrip"></div><div class="row"><span id="routeCount"></span><button id="routeMore" class="textBtn">Skip or change spot</button><button id="routeShoulder" class="textBtn">Lanes &amp; shoulders</button></div><button class="btn full" id="runTurn" hidden>Finish run</button></div>
+<div id="routePanel" hidden><div class="row"><b id="routeLabel"></b><button id="routeOptions" class="textBtn">Manage project</button></div><strong id="routeNow" aria-live="polite"></strong><div id="routeHint"></div><div id="routeStrip"></div><div class="row"><span id="routeCount"></span><button id="routeMore" class="textBtn">Skip or change spot</button><button id="routeShoulder" class="textBtn">Lanes &amp; shoulders</button></div><button class="btn full" id="runTurn" hidden>Finish run</button></div>
 <div id="launch">
-<div class="row pageTitle"><h1>Field workspace</h1><span id="today"></span><button class="btn dark" id="routeSetup" data-i="layers">Set up road run</button></div>
+<div class="row pageTitle"><h1>Field workspace</h1><span id="today"></span><button class="btn dark" id="routeSetup" data-i="layers">Start new project</button></div>
 <button id="stoneHome" class="stoneRow" type="button"></button><button id="guideHome" class="stoneRow" type="button"></button>
 <div class="captureCard"><div class="intro">
 <div class="eyebrow"><i></i> Sand patch test</div>
-<h2>New patch</h2><p>Leave the spreader standing in the middle of the patch and hold the phone over it. The spot and GPS are saved for you.</p>
-<div class="actions"><button id="begin" class="btn primary" data-i="camera">Measure patch</button><button class="btn glass" id="rulerStart" data-i="pencil">Use a ruler</button><button class="btn glass" id="choose" data-i="image">Import photo</button></div>
+<h2 id="projectTitle">New project</h2><p id="projectText"></p>
+<button id="projectStart" class="btn primary full" data-i="layers">Start new project</button><div class="actions"><button id="begin" class="btn primary" data-i="camera">Measure patch</button><button class="btn glass" id="rulerStart" data-i="pencil">Use a ruler</button><button class="btn glass" id="choose" data-i="image">Import photo</button></div>
 </div><div class="art" role="img" aria-label="Illustration of four diameter measurements across a sand patch"></div></div>
 <button id="dayHome" class="stoneRow" type="button" hidden></button><div id="fieldStatus" role="status"></div><div class="quick" hidden><button id="how" data-i="frame">Target setup</button><button id="simulate" data-i="layers">Test a scan</button><button id="bringExample" data-i="image">Field example</button></div>
 </div>
@@ -22,11 +43,11 @@
 <input type="file" accept="image/*" id="file" hidden><input type="file" accept="image/*" capture="environment" id="camera" hidden>
 <div class="assignment"><button id="equipmentLine" class="textBtn"></button><button id="goHome" class="textBtn" data-i="scan">New test</button></div><div class="upper">
 <div class="panel visual" id="visual">
-<div id="frame"><div id="wash"></div><canvas id="scene" aria-label="Photograph with four editable diameter axes"></canvas>
+<div id="frame"><div id="wash"></div><canvas id="scene" aria-label="Photograph with four diameter axes"></canvas>
 <div class="overlay filetag"><span data-i="image"></span><span id="filename">Example photo</span></div>
 <div class="tools"><button class="overlay" id="light" data-i="sun" aria-label="Lift shadows" title="Lift shadows for inspection"></button><button id="hide" class="overlay" data-i="eye" aria-label="Toggle measurement overlay" title="Toggle measurements"></button><button id="expand" class="overlay" data-i="expand" aria-label="Expand photograph" title="Expand photograph"></button></div>
 <button id="try" class="overlay" data-i="layers">Try clean scan</button><div class="overlay zoom"><button id="minus" data-i="minus" aria-label="Zoom out"></button><button id="percent" title="Reset view">100%</button><button id="plus" data-i="plus" aria-label="Zoom in"></button><button id="fit" data-i="fit" aria-label="Fit full photo" title="Fit full photo"></button></div>
-<div id="loading" hidden>Reading photograph…</div></div>
+</div>
 <div class="toolrow"><button id="axis" class="mode selected" data-i="diameter">Diameters</button><button id="scale" class="mode" data-i="frame" hidden>Targets</button><button id="auto" class="mode" data-i="scan" hidden>Rescan</button><span></span><button id="undo" data-i="undo" aria-label="Undo adjustment" title="Undo"></button><button id="reset" data-i="reset" aria-label="Reset measurements" title="Reset"></button></div>
 <div hidden id="scalePanel"><input id="known"><button id="apply"></button><button id="cancelScale"></button></div>
 <div class="hint" id="hint"></div>
@@ -75,6 +96,6 @@
 <dialog id="outcome" aria-labelledby="outTitle" aria-describedby="outMessage">
 <div class="bigSign"><svg viewBox="0 0 100 100" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true"><circle cx="50" cy="50" r="44" stroke-width="5"/><path class="tick" d="M27 50l16 16 31-33"/><path class="bang" d="M50 27v28m0 15v1"/></svg></div>
 <h2 id="outTitle"></h2><div id="outMessage" role="status"></div><div id="outOdd" role="alert" hidden></div><div id="outGPS" aria-live="polite"></div>
-<div id="outStep" hidden></div><button id="outPrimary" class="btn full"></button><button class="btn full" id="outRuler" hidden>Add my 4 ruler readings</button><button class="btn full" id="outMore" hidden>Skip, change spot or fix</button><button class="btn full" id="outLayout" hidden>Lanes &amp; shoulders</button><button class="btn full" id="outTurn" hidden>Finish run</button><button id="outSecondary" class="full"></button></dialog>
+<div id="outStep" hidden></div><div class="outActs"><div id="outMap" hidden></div><button id="outPrimary" class="btn full"></button><div class="outRest"><button class="btn full" id="outRuler" hidden>Add my 4 ruler readings</button><button class="btn full" id="outMore" hidden>Skip or change spot</button><button class="btn full" id="outLayout" hidden>Lanes &amp; shoulders</button><button class="btn full" id="outTurn" hidden>Finish run</button><button id="outSecondary" class="full"></button></div></div></dialog>
 <input hidden id="restoreFile" type="file" ><div id="toast" role="status" hidden></div><div id="print"></div>
-<script src="engine.js"></script><script src="sandweights.js"></script><script src="sandconv.js"></script><script src="sandnet.js"></script><script src="quality.js"></script><script src="floorweights.js"></script><script src="floor.js"></script><script src="marksmap.js"></script><script src="marks.js"></script><script src="spreader.js"></script><script src="burst.js"></script><script src="allowance.js"></script><script src="app.js"></script><script src="photos.js"></script><script src="equipment.js"></script><script src="excel.js"></script><script src="field.js"></script><script src="capture.js"></script><script src="feedback.js"></script><script src="export.js"></script><script src="list.js"></script><script src="route.js"></script><script src="odd.js"></script><script src="finish.js"></script><script src="storage.js"></script></body></html>
+<script src="engine.js"></script><script src="sandweights.js"></script><script src="sandconv.js"></script><script src="sandnet.js"></script><script src="quality.js"></script><script src="floorweights.js"></script><script src="floor.js"></script><script src="marksmap.js"></script><script src="marks.js"></script><script src="spreader.js"></script><script src="burst.js"></script><script src="allowance.js"></script><script src="app.js"></script><script src="photos.js"></script><script src="equipment.js"></script><script src="excel.js"></script><script src="field.js"></script><script src="capture.js"></script><script src="feedback.js"></script><script src="export.js"></script><script src="list.js"></script><script src="route.js"></script><script src="odd.js"></script><script src="place.js"></script><script src="finish.js"></script><script src="storage.js"></script></body></html>

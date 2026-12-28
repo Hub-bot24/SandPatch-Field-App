@@ -127,7 +127,10 @@ function routeSkips(){
    if(!p.quick||here)rows.push({road:slot.road,project:slot.project,lot:slot.lot,direction:slot.direction,position:slot.position,chain:slot.chain,stop_no:p.quick?slot.station+1:'',open:true,
     reason:p.quick?'Stop not finished, '+here+' of '+group.length+' spots tested so far':'Run not finished, '+done.size+' of '+all+' spots tested so far'})
   }
-  for(const [key,reason] of Object.entries(p.skipped||{})){
+  // A test deleted or moved after the run was finished leaves its spot untested.
+  const gone={};
+  if(p.closed&&done.size)for(let i=0;i<routeCount(p);i++)for(const s of routeOrder(p,routeAt(p,i)))if(!done.has(s.key))gone[s.key]='Not tested';
+  for(const [key,reason] of Object.entries({...gone,...p.skipped})){
    const s=done.has(key)?null:routeOrder(p,+key.split('-')[0]).find(x=>x.key===key);
    if(s)rows.push({road:s.road,project:s.project,lot:s.lot,direction:s.direction,position:s.position,chain:s.chain,stop_no:p.quick?s.station+1:'',reason})
   }
@@ -167,7 +170,7 @@ function routeFar(state,rows){
 const testName=r=>[r.fields.road,r.m.route?routeLine(r.m.route):[r.fields.chain&&'CH '+r.fields.chain+' m',r.m.position].filter(Boolean).join(' · ')].filter(Boolean).join(', ')||'the test of '+String(r.fields.date||'').replace('T',' ');
 function stationText(s){return s.chain===''?'Stop '+(s.station+1):'CH '+s.chain+' m'}
 function routeLine(s){return s?stationText(s)+' · '+s.position:'Run complete'}
-function routeMap(group,cursor){
+function routeMap(group,cursor,just=''){
  if(!group.length)return '';
  const slot=cursor?.slot,done=cursor?.done;
  const rows=[];
@@ -183,7 +186,7 @@ function routeMap(group,cursor){
   const edge=sh||i&&rows[i-1][0].path==='S';
   return '<div class="drawLane '+(sh?'shoulderLane ':'')+(cl?'centreSpot centreLine':i?(same?(edge?'solidEdge':'dashedEdge'):rows[i-1][0].path==='C'?'afterCentre':'centreLine'):'')+'" style="flex:'+row.length+'"><strong>'+(sh?'SH':cl?'CL':s.side==='M'?'Centre lane':s.direction+(many?' · L'+s.lane:''))+'</strong><div>'+row.map(p=>{
    const saved=done?.has(p.key),here=slot?.key===p.key,out=!saved&&!here&&cursor?.skipped?.[p.key];
-   return '<span data-key="'+p.key+'" aria-label="'+esc(p.number+' '+p.position+(saved?' complete':here?' next':out?' skipped':''))+'" class="'+(saved?'runDone':here?'runHere':out?'runSkip':'')+'"><b>'+(saved?'✓':out?'–':p.number)+'</b>'+(p.path==='S'?'SH':p.path==='C'?'Line':p.path==='D'?'Diff':p.path==='R'?'Right':'Left')+'</span>'
+   return '<span data-key="'+p.key+'" aria-label="'+esc(p.number+' '+p.position+(saved?' complete':here?' next':out?' skipped':''))+'" class="'+(saved?'runDone'+(p.key===just?' runJust':''):here?'runHere':out?'runSkip':'')+'"><b>'+(saved?'✓':out?'–':p.number)+'</b>'+(p.path==='S'?'SH':p.path==='C'?'Line':p.path==='D'?'Diff':p.path==='R'?'Right':'Left')+'</span>'
   }).join('')+'</div></div>'
  }).join('')+'</div></div>'
 }
@@ -231,7 +234,8 @@ function finishPlan(p,c){
 }
 function finishPass(){
  const p=routeActive(),c=routeProgress;
- if(!canFinish(p,c)||busy||dirty)return;
+ if(!canFinish(p,c)||busy)return;
+ if(dirty&&!m.sample)return toast('Save this test or return home first.');
  const {next,last,missed}=finishPlan(p,c);
  const tested=new Set([...c.done].map(k=>+k.split('-')[0])).size;
  confirmM('Finish this run?','Finish at '+stationText(routeOrder(p,last)[0])+' with '+c.done.size+' saved test'+(c.done.size===1?'':'s')+'.'+(tested<2?' Part 4K asks for at least two stops, even on a short job.':'')+(missed.length?' '+missed.length+' position'+(missed.length===1?' was':'s were')+' not tested and will be listed that way in Excel.':''),'Finish run',()=>{
@@ -265,13 +269,16 @@ function routeRefresh(){
 function routePaint(){
  const p=routeActive(),next=routeProgress?.slot;
  $('routePanel').hidden=!p&&!routeFailed;
- $('routeSetup').textContent=p?'Manage run':routeStore.plans.length?'Road runs':'Set up road run';
+ $('routeSetup').textContent=p?'Manage project':routeStore.plans.length?'Projects':'Start new project';
+ if($('projectStart')){
+  // Without a project its form asks for the stone, so the start screen has one job.
+  $('routeSetup').hidden=!p&&!routeStore.plans.length&&!routeFailed;$('stoneHome').hidden=$('guideHome').hidden=!p;$('projectStart').hidden=!!p||routeFailed;$('projectText').textContent=p?'Leave the spreader standing in the middle of the patch and hold the phone over it. The spot and GPS are saved for you.':'Fill in the details once. After that it is one photo for each patch.';$('projectTitle').textContent=p?'Next patch':'New project'}
  $('routeStrip').innerHTML=next?routeMap(routeProgress.group,routeProgress):'';
  $('routeLabel').textContent=routeFailed?'Run settings unreadable. Your saved tests are safe.':p?p.road+' · '+p.heading+' / '+routeOpposite(p.heading):'';
  $('routeNow').textContent=routeReady?(next?'Next · ':'')+routeLine(next):'Loading saved tests…';
  const out=p&&routeReady?Object.keys(routeProgress.skipped).length:0;
  $('routeCount').textContent=p&&routeReady?(next&&!p.quick?'Stop '+(routePlace(p,next.station)+1)+' of '+routeCount(p)+' · ':'')+routeProgress.done.size+' completed'+(out?' · '+out+' skipped':''):'';
- $('routeShoulder').hidden=$('routeMore').hidden=!next;
+ $('routeShoulder').hidden=!next;$('routeMore').hidden=!next&&!out;$('routeMore').textContent=next||!out?'Skip or change spot':'Test a skipped spot';
  $('runTurn').hidden=!stopFinished(p,routeProgress);
  $('runTurn').textContent='Finish run';
  if($('routeHint'))$('routeHint').textContent=next?stepNote(routeProgress.group,next)+' · '+next.number+' of '+next.total:'';
@@ -306,7 +313,9 @@ function routeAttach(state,slot){
  if(!slot)return;
  state.route=cp(slot);state.position=slot.position;
  for(const k of ['road','project','lot','chain','direction'])$(k).value=slot[k];
- $('offset').value=''
+ $('offset').value='';
+ // The seal's description is asked once, at the start of the project.
+ const surface=routeStore.plans.find(p=>p.id===slot.id)?.surface;if(typeof surface==='string')$('surface').value=surface
 }
 function routeReview(){
  const s=m.route;
@@ -325,20 +334,22 @@ function routeSaved(row){
  const p=routeActive(),boundary=stopFinished(p,routeProgress);
  const label=next?(next.station!==s.station?'Next stop · ':change?'Change to ':'Next · ')+next.position+(next.chain===''?'':' · CH '+next.chain):'Run complete';
  displayOutcome('passed','Saved on device','',label,()=>next?openScanner():homeScreen());
+ if(next)nextPhoto([label,stoneNext()].filter(Boolean).join(' · '));
  savedMessage(row,routeLine(s),[laneNote(row).replace(/^\. /,'')]);
+ // Where the test just saved sits across the road, and where the next one goes.
+ if(next){$('outMap').hidden=false;$('outMap').innerHTML='<p>'+(next.station!==s.station?stationText(s)+' complete. Now ':'')+stationText(next)+'</p>'+routeMap(routeProgress.group,routeProgress,s.key);centreFocus('outMap')}
  $('outTurn').hidden=!boundary;
  if(boundary){
   $('outTurn').textContent='Finish run';
   $('outTurn').onclick=()=>{outcome.close();finishPass()}
  }
  if($('outLayout')){
-  $('outLayout').hidden=true;
-  $('outMore').hidden=!next;
+  $('outLayout').hidden=!next;$('outLayout').onclick=()=>changeSheet(()=>savedFeedback(records.find(r=>r.id===row.id)||row));
+  $('outMore').hidden=!next&&!Object.keys(routeProgress.skipped).length;
   $('outMore').onclick=()=>{outcome.close();routeSheet()}
  }
  if($('outStep')){
-  $('outStep').hidden=!next;
-  if(next)$('outStep').textContent=next.station!==s.station?'Stop complete · Move to '+stationText(next):stepNote(routeProgress.group,next)
+  $('outStep').hidden=true
  }
  gpsLabel(row.m);return true
 }
@@ -380,6 +391,7 @@ function routeUse(plan){
  store.active=plan?.id||'';
  routeWrite(store);closeM();stoneUnnamed={value:'',used:false};
  persist(placeKey,'');
+ roadMemory=null;
  if(!plan){
   for(const k of ['road','chain','direction','lot','project'])$(k).value=''
  }
@@ -402,18 +414,18 @@ function routePickSpot(key){
 function routeSheet(at){
  if(busy)return;
  if(dirty&&!m.sample&&values(m).depth)return toast('Save this test or return home first.');
- const p=routeActive(),c=routeProgress;if(!p||!c?.slot)return routeMenu();
- const n=routeCount(p),place=clamp(at??routePlace(p,c.slot.station),0,n-1),group=routeOrder(p,routeAt(p,place)),failed=!!(m&&!m.sample&&dirty);
+ const p=routeActive(),c=routeProgress,out=Object.keys(c?.skipped||{});if(!p||!c?.slot&&!out.length)return routeMenu();
+ const n=routeCount(p),place=clamp(at??routePlace(p,c.slot?c.slot.station:+out[0].split('-')[0]),0,n-1),group=routeOrder(p,routeAt(p,place)),failed=!!(m&&!m.sample&&dirty);
  modal('Change next spot','<div class="runBox" id="spotSheet">'+(failed?'<p>The failed photo will not be kept.</p>':'')+
  '<div class="row stopRow"><button class="btn" id="stopBack" '+(place?'':'disabled')+' aria-label="Previous stop">‹</button><b>'+stationText(group[0])+'</b><button class="btn" id="stopOn" '+(place<n-1?'':'disabled')+' aria-label="Next stop">›</button></div>'+
  '<p>Tap the spot to test next.</p>'+routeMap(group,c)+
- '<h3>Can\'t test '+esc(routeLine(c.slot))+'?</h3><div class="skipGrid">'+['Parked vehicle','Wet','Traffic','Other'].map(t=>'<button class="btn" data-skip="'+t+'">'+t+'</button>').join('')+'</div>'+
- '<div class="runExtras">'+(p.quick||p.start===p.end?'':'<button class="btn full" id="sheetExtra">Seal changes here: add a stop</button>')+'<button class="btn full" id="sheetLanes">Lanes &amp; shoulders</button>'+(canFinish(p,c)?'<button class="btn full" id="sheetFinish">Finish run</button>':'')+(!failed&&recordId&&m.route?'<button class="btn full" id="sheetMove">Last photo was the wrong spot</button>':'')+'</div><p id="runError" role="alert"></p></div>');
- const act=fn=>{try{if(fn()===false)return;closeM();homeScreen();toast('Next: '+routeLine(routeProgress.slot))}catch(e){routeError(e)}};
+ (c.slot?'<h3>Can\'t test '+esc(routeLine(c.slot))+'?</h3><div class="skipGrid">'+['Parked vehicle','Wet','Traffic','Other'].map(t=>'<button class="btn" data-skip="'+t+'">'+t+'</button>').join('')+'</div>':'')+
+ '<div class="runExtras">'+(p.quick||p.start===p.end||!c.slot?'':'<button class="btn full" id="sheetExtra">Seal changes here: add a stop</button>')+(c.slot?'<button class="btn full" id="sheetLanes">Lanes &amp; shoulders</button>':'')+(canFinish(p,c)?'<button class="btn full" id="sheetFinish">Finish run</button>':'')+(!failed&&recordId&&m.route?'<button class="btn full" id="sheetMove">Last photo was the wrong spot</button>':'')+'</div><p id="runError" role="alert"></p></div>');
+ const act=fn=>{try{if(fn()===false)return;closeM();homeScreen();toast(routeProgress.slot?'Next: '+routeLine(routeProgress.slot):'Run complete. To test a skipped spot, tap Test a skipped spot.')}catch(e){routeError(e)}};
  on('stopBack',()=>routeSheet(place-1));on('stopOn',()=>routeSheet(place+1));
  $('spotSheet').querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>act(()=>routePickSpot(b.dataset.key)));
  $('spotSheet').querySelectorAll('[data-skip]').forEach(b=>b.onclick=()=>act(()=>routeEdit(x=>{(x.skipped??={})[c.slot.key]=b.dataset.skip})));
- on('sheetLanes',()=>{if(failed){dirty=false;draftClear()}routeShoulders()});
+ if($('sheetLanes'))on('sheetLanes',()=>{if(failed){dirty=false;draftClear()}routeShoulders()});
  if($('sheetExtra'))on('sheetExtra',()=>{if(failed){dirty=false;draftClear()}extraMenu()});
  if($('sheetFinish'))on('sheetFinish',()=>{if(failed){dirty=false;draftClear()}finishPass()});
  if($('sheetMove'))on('sheetMove',()=>routeMoveMenu())
@@ -447,10 +459,20 @@ function relabelled(r,slot,note='Moved from '+routeLine(r.m.route)+'.',time=Date
  return {...r,time,m:place(r.m),original:r.original?place(r.original):r.original,
   fields:{...r.fields,...Object.fromEntries(['road','project','lot','chain','direction'].map(k=>[k,slot[k]])),notes:[r.fields.notes,note].filter(Boolean).join(' ')}}
 }
+// An unsaved test keeps up with a road name or direction corrected since.
+function routeDraft(d){
+ const s=d.m.route,p=s&&routeStore.plans.find(x=>x.id===s.id),slot=p?.fixed&&routeOrder(p,s.station).find(x=>x.key===s.key);
+ return slot&&!routeMatches(d,slot)?relabelled(d,slot,'',d.time):d
+}
 async function routeMove(row,slot){
  const other=records.find(r=>r.id!==row.id&&!r.m.sample&&r.m.route?.id===slot.id&&r.m.route.key===slot.key&&routeMatches(r,r.m.route)&&values(r.m).depth);
  if([row,other].some(r=>r&&keptRows.has(r.id)))throw Error('Not stored yet');
- const changed=await Promise.all([relabelled(row,slot),...(other?[relabelled(other,row.m.route)]:[])].map(r=>photoPack(r)));
+ // Safari cannot open a stored photo file again after it is stored a second time,
+ // so each photo goes in as a new file made from its bytes.
+ const changed=await Promise.all([relabelled(row,slot),...(other?[relabelled(other,row.m.route)]:[])].map(async r=>{
+  const bytes=await photoRead(r.blob);if(!bytes)throw Error('Photo could not be read');
+  return photoPack({...r,blob:photoMade(bytes,r.blob.type)})
+ }));
  const tx=await storeTx('tests','readwrite');
  await new Promise((ok,bad)=>{for(const r of changed)tx.objectStore('tests').put(r);tx.oncomplete=ok;tx.onabort=tx.onerror=()=>bad(tx.error)});
  await refreshBook();
@@ -467,6 +489,7 @@ function routeMoveMenu(at){
   const slot=group.find(s=>s.key===b.dataset.key);if(slot.key===row.m.route.key)return;
   if((p.archived||[]).includes(slot.key))return routeError(Error('That test was exported and removed from this phone, so it cannot be swapped.'));
   const taken=c.done.has(slot.key);
+  if(taken&&!values(row.m).depth)return routeError(Error('That spot already has a test. This one has no depth, so it cannot take its place.'));
   confirmM(taken?'Swap these two tests?':'Move this test?',routeLine(row.m.route)+(taken?' and ':' to ')+routeLine(slot)+(taken?' will change places.':'.'),taken?'Swap':'Move',async()=>{
    try{await routeMove(row,slot);homeScreen();toast((taken?'Tests swapped. ':'Test moved. ')+(routeProgress?.slot?'Next: '+routeLine(routeProgress.slot):''))}
    catch{toast('Could not move the test. Nothing was changed.')}
@@ -529,16 +552,17 @@ function routeMenu(){
  if(dirty&&!m.sample)return toast('Save this test or return home first.');
  if(!routeStore.plans.length)return routeForm();
  const p=routeActive();
- modal('Road runs','<div class="runBox">'+(p?'<p><b>'+runSummary(p)+'</b><br>'+esc(routeLine(routeProgress.slot))+' · '+routeProgress.done.size+' completed</p><button id="runContinue" class="btn primary full">Back to field</button>'+(routeProgress.slot?'<button class="btn full" id="runSides">Lanes &amp; shoulders</button>':'')+(routeProgress.slot?'':'<button class="btn full" id="runSend">Export job</button><button class="btn full" id="runBackup">Back up</button>')+'<button class="btn full" id="runOff">'+(routeProgress.slot?'Pause run':'Close this run')+'</button>':'')+
- (p?'<button class="btn full" id="runFix">Correct road name or direction</button>':'')+'<button class="btn dark full" id="runNew">Set up a new run</button>'+
+ modal('Projects','<div class="runBox">'+(p?'<p><b>'+runSummary(p)+'</b><br>'+esc(routeLine(routeProgress.slot))+' · '+routeProgress.done.size+' completed</p><button id="runContinue" class="btn primary full">Back to field</button>'+(routeProgress.slot?'<button class="btn full" id="runSides">Lanes &amp; shoulders</button>':'')+(!routeProgress.slot&&Object.keys(routeProgress.skipped).length?'<button class="btn full" id="runSkipped">Test a skipped spot</button>':'')+(routeProgress.slot?'':'<button class="btn full" id="runSend">Export job</button><button class="btn full" id="runBackup">Back up</button>')+'<button class="btn full" id="runOff">'+(routeProgress.slot?'Pause run':'Close this run')+'</button>':'')+
+ (p?'<button class="btn full" id="runFix">Correct road name or direction</button>':'')+(p?'<button class="btn full" id="runNextRoad">Next road in this project</button>':'')+'<button class="btn dark full" id="runNew">Start a new project</button>'+
  routeStore.plans.map((r,i)=>r.id===p?.id?'':'<button class="btn full runOld" id="runOld'+i+'">Resume '+runSummary(r)+'</button>').join('')+'<p id="runError" role="alert"></p></div>');
  if(p){
   on('runContinue',()=>{closeM();homeScreen();routePaint()});if($('runSides'))on('runSides',routeShoulders);
+  if($('runSkipped'))on('runSkipped',()=>{homeScreen();routeSheet()});
   if($('runSend')){on('runSend',exportJob);on('runBackup',storageMenu)}
   on('runOff',()=>{try{routeUse(null)}catch(e){routeError(e)}})
  }
  if(p)on('runFix',routeCorrect);
- on('runNew',routeForm);
+ if(p)on('runNextRoad',()=>routeForm(true));on('runNew',()=>routeForm());
  routeStore.plans.forEach((r,i)=>{if(r.id!==p?.id)on('runOld'+i,()=>{try{routeUse(r)}catch(e){routeError(e)}})})
 }
 function roadFields(layout){
@@ -573,7 +597,7 @@ function runMetres(id,prompt){
 // What the run covers, and where it falls short of Part 4K 6.2.2. It never blocks.
 function setOutText(p,spots){
  const notes=[];
- if(p.quick)notes.push('Stops are numbered and chainage stays blank. Stop at least every '+routeMetres(routeGapMax)+' m, and wherever the stone size or texture changes. Do at least two stops.');
+ if(p.quick)notes.push('Stops are numbered. Test at least two stops, no more than '+routeMetres(routeGapMax)+' m apart.');
  else{
   const val=id=>$(id).value.trim()===''?NaN:routeMM($(id).value),start=val('runStart'),end=val('runEnd'),step=val('runGap');
   if([start,end].every(Number.isSafeInteger)&&(start===end||step>0)){
@@ -588,25 +612,73 @@ function setOutText(p,spots){
  if(!p.diff)notes.push('Part 4K also recommends testing between the wheel paths.');
  return notes.join(' ')
 }
-function routeForm(){
+// The way the top of the phone points, in degrees from true north. The photo cannot
+// tell: its camera looks straight down at the road.
+function compassPoint(at){return routeNames[Math.round((at%360+360)%360/45)%8]}
+// A compass shows magnetic north. A plane through the published values of ten
+// Australian cities is within about 2 degrees, plenty for eight directions.
+function compassTrue(at,gps){
+ const {lat,lon}=gps||{lat:-27.5,lon:153};
+ return ((lat<-9&&lat>-45&&lon>111&&lon<156?at-48.8-.203*lat+.363*lon:at)%360+360)%360
+}
+async function compassRead(){
+ const O=window.DeviceOrientationEvent,no=text=>{throw Object.assign(Error(text),{told:true})};
+ if(!O)no('This phone gives no compass here. Tap the direction below.');
+ // An iPhone asks once, and only right after a tap.
+ if(O.requestPermission&&await O.requestPermission().catch(()=>'denied')!=='granted')no('The phone did not allow the compass. Tap the direction below.');
+ const seen=[];let unsure=false;
+ const take=e=>{
+  const iphone=typeof e.webkitCompassHeading==='number',at=iphone?e.webkitCompassHeading:e.absolute&&typeof e.alpha==='number'?360-e.alpha:NaN;
+  if(iphone&&!(e.webkitCompassAccuracy>=0&&e.webkitCompassAccuracy<=30)){unsure=true;return}
+  if(Number.isFinite(at)&&at>=0)seen.push(at*Math.PI/180)
+ };
+ const names=['deviceorientation','deviceorientationabsolute'];
+ for(const n of names)window.addEventListener(n,take);
+ try{for(let i=0;i<30&&!(i>=8&&seen.length>=5);i++)await new Promise(r=>setTimeout(r,100))}
+ finally{for(const n of names)window.removeEventListener(n,take)}
+ const last=seen.slice(-20),x=last.reduce((a,t)=>a+Math.cos(t),0),y=last.reduce((a,t)=>a+Math.sin(t),0);
+ if(!last.length)no(unsure?'The compass is not sure here. Step away from the vehicle and try again, or tap the direction below.':'The compass gave no direction. Tap the direction below.');
+ if(Math.hypot(x,y)/last.length<.97)no('The phone was moving. Hold it still and try again.');
+ return compassTrue(Math.atan2(y,x)*180/Math.PI,records.find(r=>r.m.gps?.lat)?.m.gps)
+}
+// Every detail the Excel form needs is asked here, once. After that each patch is
+// one photo. `sameProject` starts the next road with the project already filled in.
+function routeForm(sameProject=false){
  const previous=routeActive();
- modal('Set up road run','<div id="simpleRun" class="runBox">'+
- '<div class="runGrid"><label>Road name<input id="runRoad" placeholder="Enter road name" autocomplete="off"></label><label>Tester<input id="runTester" placeholder="Your name" autocomplete="name"></label>'+guideFields('run')+'</div>'+
+ const text=(id,label,hint='',more='autocomplete="off"')=>'<label>'+label+'<input id="run'+id+'" placeholder="'+hint+'" '+more+'></label>';
+ // Only what every patch needs is in view. The rest of the form's heading waits.
+ const [runGuide,runProposed]=guideFields('run').split(/(?<=<\/label>)/);
+ modal(sameProject?'Next road':'New project','<div id="simpleRun" class="runBox"><p>Asked once. Every patch then gets these by itself.</p>'+
+ '<div class="runGrid">'+text('Road','Road name','Enter road name')+text('Tester','Tested by','Your name','autocomplete="name"')+'</div>'+
+ '<div class="runGrid"><label>Existing road stone<select id="runStone"><option value="">Choose</option>'+[...stoneSizes,...stoneOthers].map(s=>'<option value="'+s+'">'+esc(stoneText(s))+'</option>').join('')+'</select></label>'+runProposed+'</div>'+
  '<h3 class="layoutTitle">Lanes &amp; shoulders</h3>'+
  roadFields({a:1,b:1})+
- '<label class="incDiff"><input type="checkbox" id="runDiff" checked> Include Diff between wheel paths</label>'+
- '<label class="incDiff"><input type="checkbox" id="runCentre"> Include one patch on the centre line</label>'+
- '<h3 class="layoutTitle" id="headingTitle">Which way does your lane run?</h3><div id="runHeading" class="headingPick" role="group" aria-labelledby="headingTitle" tabindex="-1">'+routeNames.map(d=>'<button type="button" data-heading="'+d+'" aria-label="'+headingWords[d]+'" aria-pressed="false">'+d+'</button>').join('')+'</div>'+
- '<div id="runPreview"></div><p id="runHint"></p><label class="incDiff"><input type="checkbox" id="planned"> Use chainage and spacing</label><div id="plannedFields" hidden>'+
+ '<h3 class="layoutTitle" id="headingTitle">Which way does your lane run?</h3>'+
+ '<button type="button" class="btn full" id="runCompass">Use the phone\'s compass</button><p id="compassText" role="status">Point the top of the phone the way your lane runs, held flat, and tap. Or pick it below.</p>'+
+ '<div id="runHeading" class="headingPick" role="group" aria-labelledby="headingTitle" tabindex="-1">'+routeNames.map(d=>'<button type="button" data-heading="'+d+'" aria-label="'+headingWords[d]+'" aria-pressed="false">'+d+'</button>').join('')+'</div>'+
+ '<div id="runPreview"></div><p id="runHint"></p><label class="incDiff"><input type="checkbox" id="planned"> I have the chainages (they go in the Excel)</label><div id="plannedFields" hidden>'+
  '<div class="runGrid"><label>Start CH (m)<input type="number" step="any" id="runStart"></label><label>End CH (m)<input type="number" step="any" id="runEnd"></label></div>'+
  '<label>Distance between stops (m)<input type="number" step="any" id="runGap" value="'+routeMetres(routeGapMax)+'" placeholder="Spacing in metres"></label></div>'+
  '<p id="setOut" role="status"></p>'+
- '<details><summary>Project and lot</summary><div class="runGrid"><label>Project<input id="runProject"></label><label>Lot<input id="runLot"></label></div></details>'+
- '<p id="runError" role="alert"></p><div class="runBar"><button class="btn primary full" id="runStartBtn">Start run</button></div></div>');
- for(const name of ['Road','Project','Lot'])$('run'+name).value=$(name.toLowerCase()).value;
+ '<details id="runExtra"><summary>More options and Excel details</summary>'+
+ '<label class="incDiff"><input type="checkbox" id="runDiff" checked> Include Diff between wheel paths</label>'+
+ '<label class="incDiff"><input type="checkbox" id="runCentre"> Include one patch on the centre line</label>'+
+ '<div class="runGrid">'+text('Project','Project or site')+text('Lot','Lot')+text('Customer','Customer')+text('Contract','Contract / job no.')+text('Surface','Existing surface','Such as spray seal')+runGuide+text('Mould','Sand patch mould ID')+text('Ruler','Ruler')+'</div></details>'+
+ '<p id="runError" role="alert"></p><div class="runBar"><button class="btn primary full" id="runStartBtn">Start project</button></div></div>');
+ // A new project starts empty. What stays the same from job to job is filled in.
+ for(const name of ['Road','Project','Lot'])$('run'+name).value=!previous?$(name.toLowerCase()).value:sameProject&&name!=='Road'?previous[name.toLowerCase()]:'';
+ const list=listSettings(),job=sameProject&&previous&&list.jobs?.[jobKey({fields:previous})]||{},tool=currentTool();
+ $('runCustomer').value=job.customer??(previous&&!sameProject?'':list.last?.customer??'');$('runContract').value=job.job||'';
+ $('runMould').value=job.mould??(tool.mark||list.last?.mould||'');$('runRuler').value=job.ruler??list.last?.ruler??'';
+ if(sameProject)$('runSurface').value=previous?.surface||'';
+ let stoneTouched=false;$('runStone').addEventListener('change',()=>{stoneTouched=true});
  $('runTester').value=pref('tester');
  let guideTouched=false;
- const runRoad=()=>({project:$('runProject').value,road:$('runRoad').value}),showGuide=()=>{if(!guideTouched)guideFill('run',runRoad())};
+ const runRoad=()=>({project:$('runProject').value,road:$('runRoad').value}),showGuide=()=>{
+  const key=stoneKeyOf(runRoad());
+  if(!guideTouched)guideFill('run',sameProject&&previous&&!guideStore().roads[key]?previous:runRoad());
+  if(!stoneTouched)$('runStone').value=(key?stoneDefault(key):stoneUnnamed.value)||sameProject&&previous&&stoneDefault(stoneKeyOf(previous))||''
+ };
  showGuide();for(const id of ['runRoad','runProject'])$(id).onchange=showGuide;for(const id of ['runGuide','runProposed'])$(id).onchange=()=>{guideTouched=true};
  $('runStart').value=$('chain').value;
  if(previous){$('runDiff').checked=previous.diff;$('runCentre').checked=!!previous.centre}
@@ -616,23 +688,33 @@ function routeForm(){
   heading=b.dataset.heading;
   $('runHeading').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));show()
  });
+ on('runCompass',async()=>{
+  const button=$('runCompass'),say=text=>{if($('compassText'))$('compassText').textContent=text};
+  button.disabled=true;say('Hold still…');
+  try{
+   const at=await compassRead(),d=compassPoint(at);if(!button.isConnected)return;
+   $('runHeading').querySelector('[data-heading='+d+']').click();
+   say('The phone points '+headingWords[d].toLowerCase()+' ('+Math.round(at)%360+'°). The other side is '+headingWords[routeOpposite(d)].toLowerCase()+'. Not right? Tap the right one below.')
+  }catch(e){console.error('Compass',e);say(e?.told?e.message:'The compass could not be read. Tap the direction below.')}
+  finally{button.disabled=false}
+ });
  // Driving on the left, the left wheel path is beside the road edge in both
  // directions. Each stop runs from the outermost spot across to the other side.
  function read(){
-  return {road:$('runRoad').value.trim(),lot:$('runLot').value.trim(),project:$('runProject').value.trim(),heading,edge:'L',diff:$('runDiff').checked,centre:$('runCentre').checked,alternate:false,shoulders:[],sections:[{...roadValues(heading),first:0,last:Number.MAX_SAFE_INTEGER}],start:0,end:999999,step:1,quick:!$('planned').checked}
+  return {road:$('runRoad').value.trim(),lot:$('runLot').value.trim(),project:$('runProject').value.trim(),surface:$('runSurface').value.trim(),heading,edge:'L',diff:$('runDiff').checked,centre:$('runCentre').checked,alternate:false,shoulders:[],sections:[{...roadValues(heading),first:0,last:Number.MAX_SAFE_INTEGER}],start:0,end:999999,step:1,quick:!$('planned').checked}
  }
  function show(){
   resetWarnings();
-  const p=read(),a=p.heading,b=a&&routeOpposite(a);
+  const p=read(),a=p.heading;
   const group=routeOrder(p,0).map(s=>{
    const name=s.side==='A'?'Your side':'Other side';
    return a?s:{...s,direction:name,position:s.position.replace(s.direction,name)}
   });
-  $('runHint').textContent='Start on the '+(a?a+' ':'')+(group[0].path==='S'?'shoulder':'left wheel path')+', the outermost spot. '+centreHint(group)+(b?' Finish '+b+'.':'');
+  $('runHint').textContent='Start on the '+(a?a+' ':'')+(group[0].path==='S'?'shoulder':'left wheel path')+', the outermost spot.';
   $('plannedFields').hidden=p.quick;
   $('runPreview').innerHTML=routeMap(group,{slot:group[0]});
   $('setOut').textContent=setOutText(p,group.length);
-  $('runStartBtn').textContent=a?'Start run · '+a+' first':'Choose the direction to start'
+  $('runStartBtn').textContent=a?'Start project · '+a+' first':'Choose the direction to start'
  }
  $('simpleRun').oninput=show;show();
  on('runStartBtn',()=>{
@@ -640,6 +722,8 @@ function routeForm(){
   try{
    const p=read();
    if(!p.road)runFieldError('runRoad','Enter the road name.');
+   if(!$('runTester').value.trim())runFieldError('runTester','Enter who does the tests.');
+   if(!$('runStone').value)runFieldError('runStone','Choose the stone size in the road now.');
    if(!p.heading)runFieldError('runHeading','Choose the way your lane runs, facing the way the traffic goes.');
    if(!p.quick){
     p.start=runMetres('runStart','Enter the starting chainage.');
@@ -651,14 +735,69 @@ function routeForm(){
    const same=routeStore.plans.find(r=>!r.closed&&['road','project','lot','start','end','step','heading','edge','diff','alternate','quick'].every(k=>p[k]===r[k])&&p.centre===!!r.centre&&layoutSame(p.sections[0],r.sections?.[0]));
    if(same&&routeCursor(same,records).slot){
     const guide=guideRead('run');
-    confirmM('This run already exists',runSummary(same)+'. Resume at the next unfinished photo, or cancel and use a different lot.','Resume',()=>{guideKeep(same,guide);try{routeUse(same)}catch(e){toast(e.message)}});return
+    const stone=$('runStone').value,head=runHead();
+    confirmM('This project already exists',runSummary(same)+'. Resume at the next unfinished photo, or cancel and use a different lot.','Resume',()=>{guideKeep(same,guide);runKeep(same,stone,head);try{routeUse(same)}catch(e){toast(e.message)}});return
    }
-   guideKeep(p,guideRead('run'));
-   persist('tester',$('runTester').value.trim());$('tester').value=pref('tester');initials();
+   guideKeep(p,guideRead('run'));runKeep(p,$('runStone').value,runHead());
+   persist('tester',$('runTester').value.trim());testerSet(pref('tester'));initials();
    routeUse({...p,id:crypto.randomUUID().toUpperCase()})
   }catch(e){if(!$('body').querySelector('.fieldWarn'))routeError(e)}
  })
  $('modal').scrollTop=0
+}
+// The heading of the Excel form, kept for this road. An empty box is left for the
+// list to ask, so it never hides a value the app knows.
+const runHead=()=>Object.fromEntries([['customer','Customer'],['job','Contract'],['mould','Mould'],['ruler','Ruler']].map(([k,id])=>[k,$('run'+id).value.trim()]).filter(x=>x[1]));
+function runKeep(p,stone,head){
+ const all=listSettings(),key=jobKey({fields:p}),{job,...last}=head;
+ stoneKeep(stoneKeyOf(p),stone,'');
+ persist(listPref,JSON.stringify({...all,last:{...all.last,...last},jobs:{...all.jobs,[key]:{...all.jobs?.[key],...head}}}))
+}
+const stoneNow=()=>{const p=routeActive(),key=p?stoneKeyOf(p):stoneKey();return key?stoneDefault(key):stoneUnnamed.value};
+const stoneNext=()=>{const v=stoneNow();return v?stoneText(v)+(stoneSize(v)?' stone':''):''};
+// The new layout from the next patch on. When the stop is half done and the
+// change would move a saved patch, it starts at the next stop instead.
+function layoutFrom(p,slot,values,done){
+ const at=routeCh(p,slot.station),gone=x=>Math.abs(x-p.start),extra=extraStop(p,slot.station),last=routeStations(p)-1;let problem;
+ const from=extra?1+Math.floor(gone(at)/p.step):slot.station;
+ for(const later of [false,true]){
+  const next=cp(p),first=later&&!extra?from+1:from;
+  if(first<=last)(next.sections??=[]).push({first,last,...values});
+  let stops=first<=last;
+  for(const x of next.extra||[])if(later?gone(x.ch)>gone(at):gone(x.ch)>=gone(at)){Object.assign(x,values);stops=true}
+  if(!stops)break;
+  try{
+   checkPlan(next);checkLayoutEdit(p,next,done,first,last);
+   if(extra&&!later)checkLayoutEdit(p,next,[...done].filter(k=>+k.split('-')[0]===slot.station),0,last);
+   return {next,later}
+  }catch(e){problem=e}
+ }
+ throw problem&&!/move a saved patch/.test(problem.message)?problem:Error('This is the last stop and part of it is already tested, so its lanes stay as they are.')
+}
+// The two things that change along a road. Saved patches keep what they had.
+function changeSheet(done){
+ if(busy)return;
+ const p=routeActive(),slot=p&&routeProgress?.slot,layout=slot&&roadLayout(p,slot.station),was=stoneNow();let stone=was;
+ modal(slot?'Change stone or lanes':'Change stone size','<div class="runBox" id="changeBox"><p>Used from the next patch on. Saved patches stay as they are.</p><h3 class="layoutTitle">Existing road stone, mm</h3>'+stoneButtons()+'<div id="stoneType" hidden><div class="skipGrid">'+stoneOthers.map(t=>'<button type="button" class="btn" data-stone="'+t+'">'+t+'</button>').join('')+'</div></div>'+
+ (slot?'<h3 class="layoutTitle">Lanes &amp; shoulders</h3>'+roadFields(layout)+'<p id="changeFrom" role="status"></p>':'')+'<p id="runError" role="alert"></p><div class="runBar"><button class="btn primary full" id="changeSave">Use from the next patch</button></div></div>');
+ const picks=[...$('body').querySelectorAll('[data-stone]')],paint=()=>picks.forEach(b=>b.setAttribute('aria-pressed',b.dataset.stone===stone));paint();
+ for(const b of picks)b.onclick=()=>{stone=b.dataset.stone;paint()};
+ $('stoneType').hidden=!stoneOthers.includes(stone);on('stoneOther',()=>{$('stoneType').hidden=false;$('stoneType').scrollIntoView({block:'nearest'})});
+ const plan=()=>{const values=roadValues(p.heading);return layoutSame(values,layout)?null:layoutFrom(p,slot,values,routeProgress.done)};
+ const look=()=>{
+  if(!slot)return;$('runError').textContent='';let change=null;
+  try{change=plan()}catch(e){$('changeFrom').textContent=e.message;return}
+  $('changeFrom').textContent=!change?'':change.later?'This stop is partly done, so the new lanes start at the next stop.':'The new lanes start at this stop, with the next patch.'
+ };
+ $('changeBox').onchange=look;look();
+ on('changeSave',()=>{
+  try{
+   const change=slot&&plan();
+   if(change)routeEdit(q=>{for(const k of ['sections','extra'])if(change.next[k])q[k]=change.next[k]});
+   if(stone!==was){const key=p?stoneKeyOf(p):stoneKey();if(key)stoneKeep(key,stone,'');else stoneUnnamed={value:stone,used:false}}
+   closeM();if(!recordId)stoneShow();done()
+  }catch(e){routeError(e)}
+ })
 }
 function checkLayoutEdit(p,next,done,first,last){
  for(const key of done){
@@ -703,6 +842,7 @@ function routeShoulders(){
     [from,to]=marks;
     const nums=['rangeFrom','rangeTo'].map((id,i)=>{
      const mm=marks[i];
+     if(!quick&&(mm-p.end)*(p.end>=p.start?1:-1)>0)runFieldError(id,'Outside this run. It ends at CH '+routeMetres(p.end)+'.');
      if(quick&&mm%1000)runFieldError(id,'Use a whole stop number.');
      const v=quick?mm/1000-1:mm===p.end?routeStations(p)-1:(mm-p.start)*(p.end>=p.start?1:-1)/p.step;
      if(v<0||v>routeStations(p)-1)runFieldError(id,'Outside this run.');
@@ -723,5 +863,5 @@ function routeShoulders(){
 }
 on('routeMore',()=>routeSheet());
 $('routeStrip').onclick=e=>{const key=e.target.closest?.('[data-key]')?.dataset.key;if(!key||busy||dirty&&!m.sample)return;try{if(key!==routeProgress.slot?.key&&routePickSpot(key))toast('Next: '+routeLine(routeProgress.slot))}catch(x){toast(x.message)}};
-on('routeSetup',routeMenu);on('routeOptions',routeMenu);on('routeShoulder',routeShoulders);on('runTurn',finishPass);
+on('projectStart',()=>{if(busy||!routeReady)return toast('Wait for saved readings to load.');routeForm()});on('routeSetup',routeMenu);on('routeOptions',routeMenu);on('routeShoulder',routeShoulders);on('runTurn',finishPass);
 routePaint();

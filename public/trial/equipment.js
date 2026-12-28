@@ -15,6 +15,8 @@ function loadKit(){
   return data
  }
  }catch{}
+ // Unreadable: put aside, or the sizes could never be saved again.
+ persist(kitKey+'.damaged',raw);persist(kitKey,'');
  return {active:firstTool.id,list:[{...firstTool,name:'Check device profiles'}]}
 }
 let toolsDB=loadKit();
@@ -45,7 +47,7 @@ function revise(db,t){
  return {active:t.id,list:[saved,...db.list.filter(d=>d.id!==t.id)],history:previous?[previous,...(db.history||[])]:db.history||[]}
 }
 function toolColumns(d){
- return {spreader:d?.name,marking:d?.mark,device_id:d?.id,revision:d?.rev,measured_on:d?.date,dimensions_status:d?(d.verified?'Operator confirmed':'Unconfirmed'):'',device_volume_mL:d?.vol,cylinder_OD_mm:d?.tube,height_above_disc_mm:d?.height,disc_OD_mm:d?.disc,pad_OD_mm:d?.pad,base_thickness_mm:d?.base,rubber_thickness_mm:d?.rubber,equipment_note:d?.note}
+ return {spreader:d?.name,marking:d?.mark,device_id:d?.id,revision:d?.rev,measured_on:d?.date,dimensions_status:d?(d.verified?'Operator confirmed':'Unconfirmed'):'',device_volume_mL:d?.vol,cylinder_OD_mm:d?.tube,height_above_disc_mm:d?.height,disc_OD_mm:d?.disc,pad_OD_mm:d?.pad,base_thickness_mm:d?.base,rubber_thickness_mm:d?.rubber,equipment_note:d?.note?.replace('Operator states 50 mL when filled level.','Volume 50 mL, lab calibrated.')}
 }
 function toolText(d){
  if(!d)return 'No spreader recorded';
@@ -59,8 +61,8 @@ function drawTools(){
  $('kitName').textContent=d.name;
  $('kitCode').textContent=d.mark?'Spreader No. '+d.mark:'Add spreader number';
  $('kitNumber').setAttribute('aria-label',d.mark?'Edit spreader number '+d.mark:'Add spreader number');
- $('kitMeta').textContent=['Rev '+d.rev,d.verified?'Checked '+d.date:'Measurements unconfirmed'].filter(Boolean).join(' · ');
- $('kitData').innerHTML=[['Volume',d.vol,'mL'],['Pad Ø',d.pad,'mm'],['Disc + pad',d.base,'mm']].map(([k,v,u])=>'<div>'+k+'<b>'+(v==null?'—':v+' <small>'+u+'</small>')+'</b></div>').join('');
+ $('kitMeta').textContent=['Rev '+d.rev,d.verified?'Checked '+d.date:d.id===firstTool.id&&d.vol===50?'50 mL, lab calibrated':'Sizes not checked'].filter(Boolean).join(' · ');
+ $('kitData').innerHTML=[['Volume',d.vol,'mL'],['Metal disc Ø',d.disc||d.pad,'mm'],['Disc + pad',d.base,'mm']].map(([k,v,u])=>'<div>'+k+'<b>'+(v==null?'—':v+' <small>'+u+'</small>')+'</b></div>').join('');
  $('equipmentLine').textContent=d.name+(d.mark?' · No. '+d.mark:'')+' · '+d.vol+' mL';
  if(m){
  $('testTool').textContent=m.sample?'Spreader · '+d.name:toolText(m.tool)+(m.tool&&m.vol!==m.tool.vol?' · Volume overridden':'');
@@ -85,7 +87,7 @@ function manageTools(){
  modal('Spreaders','<p>Each tool keeps its own measurements on this device. Saved tests keep the revision used.</p>'+
  (canApply?'<label class="agree"><input type="checkbox" id="useHere"> Apply selection and volume to this unsaved test too</label>':'')+
  toolsDB.list.map((t,i)=>'<div class="toolRow"><div><b>'+esc(t.name)+'</b>'+(d.id===t.id?' <span class="activeTag">Active</span>':'')+'<p>'+esc([t.mark?'No. '+t.mark:'',t.vol+' mL','Rev '+t.rev,t.verified?t.date:'Unconfirmed'].filter(Boolean).join(' · '))+'</p></div><button class="btn small" id="editTool'+i+'">Edit</button>'+(d.id!==t.id||canApply?'<button class="btn small dark" id="useTool'+i+'">Use</button>':'')+'</div>').join('')+
- '<div role="alert" id="toolError"></div><button class="btn primary full" id="addTool">Add spreader</button><p class="toolNote">Volume sets the depth. The photo scale comes from the pad width, the disc and pad thickness and the height above the disc, so measure them with care.</p>');
+ '<div role="alert" id="toolError"></div><button class="btn primary full" id="addTool">Add spreader</button><p class="toolNote">Volume sets the depth. The photo scale comes from the metal disc width (the pad width if the disc is blank), the disc and pad thickness and the height above the disc, so measure them with care.</p>');
  const here=()=>!!$('useHere')?.checked;
  toolsDB.list.forEach((t,i)=>{
  on('editTool'+i,()=>toolForm(t,here()));
@@ -110,6 +112,12 @@ function toolForm(source,apply){
  const data={id:t.id,verified:$('eq_verified').checked};
  for(const k of ['name','mark','date','note'])data[k]=$('eq_'+k).value.trim();
  for(const k of ['vol',...Object.keys(dimensions)])data[k]=$('eq_'+k).value===''?null:Number($('eq_'+k).value);
+ // A slip here puts every later size out, so a large change is asked about once.
+ const big=source?['vol','tube','height','disc','pad','base'].filter(k=>source[k]&&data[k]&&Math.abs(data[k]/source[k]-1)>.02):[],key=JSON.stringify(data);
+ if(big.length&&$('equipForm').dataset.sure!==key){
+  $('equipForm').dataset.sure=key;
+  $('toolError').textContent='Check: '+big.map(k=>(k==='vol'?'Sand volume':dimensions[k])+' goes from '+source[k]+' to '+data[k]).join(', ')+'. This changes every test measured from now on. Tap Save again if it is right.';return
+ }
  try{persistKit(revise(toolsDB,data))}
  catch(err){$('toolError').textContent=err.message;return}
  if(apply)applyTool(currentTool());

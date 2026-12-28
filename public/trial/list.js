@@ -135,6 +135,14 @@ function listPages(rows){
  }
  return pages
 }
+// Plain dark notes, so that only what is unfinished stands out in red.
+function listNotes(text){
+ const run=(t,bold,color='FF1F2A33')=>'<r><rPr>'+(bold?'<b/>':'')+'<color rgb="'+color+'"/><sz val="10"/><rFont val="Arial"/></rPr><t xml:space="preserve">'+listXML(t)+'</t></r>';
+ return text.split('\n').map((line,i,all)=>{
+  const end=i<all.length-1?'\n':'',at=/^(Please check|Not tested|Readings|Allowances|Variable spray rate)\b/.test(line)?line.indexOf(':')+1:0;
+  return /^\w+ NOT FINISHED/.test(line)?run(line+end,true,'FFC00000'):(at?run(line.slice(0,at),true):'')+run(line.slice(at)+end)
+ }).join('')
+}
 function listPage(form,page,head,skips,flags=[],checks=new Map()){
  let xml=form.xml;const rows=page.rows.map(x=>x[1]),lanes=flags.filter(f=>rows.some(r=>f.ids.has(r.id))),one=a=>[...new Set(a.map(x=>String(x??'').trim()).filter(Boolean))];
  const put=(ref,v)=>{if(v!==''&&v!=null)xml=listSet(xml,ref,v)};
@@ -164,31 +172,32 @@ function listPage(form,page,head,skips,flags=[],checks=new Map()){
     for(const c in v)if(f[c])xml=listSet(xml,c+row,v[c],f[c]);
    }
    if(f.AM){
-    const a=rowAllowance(r,head);if(a.note)told.add('Note '+a.note+': '+a.why);if(a.borderline)told.add('Two values: that texture is in two bands of the table, so choose one.');
+    const a=rowAllowance(r,head);const wide=guideRange(r.m,r,head).range;if(wide)notes.push('Allowance at '+[typeof spot.chain==='number'?'CH '+spot.chain:spot.chain,spot.direction,spot.offset].filter(x=>x!=='').join(' ')+': '+wide);if(a.note)told.add('Note '+a.note+': '+a.why);if(a.borderline)told.add('Two values: that texture is in two bands of the table, so choose one.');
     xml=listSet(xml,'AM'+row,a.text?a.value??a.text:a.missing?'':'Not in '+guideNames[head.guide],listAllowance(r,row,head))
    }
   }else if(form.known){
    for(const c of ['AD','AG','AK','AL'])if(form.filled(c+row))xml=listSet(xml,c+row,'',f[c]);
-   if(form.filled('U'+row))xml=listSet(xml,'U'+row,50,f.U)
+   // No volume on a line without a patch. It comes back when a reading is typed in.
+   if(form.filled('U'+row))xml=listSet(xml,'U'+row,'','IF(COUNT(V'+row+':AC'+row+')=0,"",'+f.U+')')
   }
   // The form's own allowance table may not match the guide chosen for this road.
   if(!r&&form.filled('AM'+row))xml=listSet(xml,'AM'+row)
  }
  const unproven=rows.filter(r=>r.m.frame?.spreader&&!values(r.m).hand).length,taken=100*(1-photoTrim.spreader);
- if(unproven)notes.push((unproven===rows.length?'All':unproven+' of '+rows.length)+' readings on this page are from the spreader photo, not yet proven against a ruler. The sand was spread as in '+head.method+', but its diameter was read from the photo'+(taken?', with '+taken.toFixed(1)+'% taken off as a correction':'')+'.');
+ if(unproven)notes.push('Readings: '+(unproven===rows.length?'all':unproven+' of '+rows.length)+' diameters on this page were read from a photo, with the spreader as the scale'+(taken?' and '+taken.toFixed(1)+'% taken off as a correction':'')+'. Not yet proven against a ruler. Sand spread as in '+head.method+'.');
  // The same remark is written once, with every patch it is about.
  const remarks=new Map();
  for(const [,r] of page.rows)if(checks.has(r.id)){const s=listSpot(r),text=checks.get(r.id);remarks.set(text,[...(remarks.get(text)||[]),[typeof s.chain==='number'?'CH '+s.chain:s.chain,s.direction,s.offset].filter(x=>x!=='').join(' ')])}
  for(const [text,spots] of remarks)notes.push('Please check '+spots.join(', ')+': '+text)
- if(form.first.AM)notes.push('Allowances in L/m2 from '+guideTable[head.guide]+(head.proposed?', '+head.proposed+' mm proposed':'')+'.',...told);
- if(form.first.AM&&lanes.length)notes.push('Consider a variable spray rate. The allowance differs by 0.3 L/m2 or more across the lane at: '+lanes.map(x=>(x.stop.chain===''?'Stop '+(x.stop.station+1):'CH '+x.stop.chain)+' '+x.place+(x.sure?'':' (borderline)')).join('; ')+'.');
+ if(form.first.AM)notes.push('Allowances: L/m² from '+guideTable[head.guide]+(head.proposed?', '+head.proposed+' mm proposed':'')+'.',...told);
+ if(form.first.AM&&lanes.length)notes.push('Variable spray rate: consider a variable spray rate. The allowance differs by 0.3 L/m² or more across the lane at: '+lanes.map(x=>(x.stop.chain===''?'Stop '+(x.stop.station+1):'CH '+x.stop.chain)+' '+x.place+(x.sure?'':x.rough?' (from an estimated size)':' (borderline)')).join('; ')+'.');
  for(const s of skips.filter(s=>s.open))notes.unshift(s.reason.replace(/^\w+ not finished/,t=>t.toUpperCase())+'. Next: '+[s.stop_no?'Stop '+s.stop_no:'CH '+s.chain,s.position].join(' ')+'.');
  skips=skips.filter(s=>!s.open);
  if(skips.length)notes.push('Not tested: '+skips.map(s=>[s.stop_no?'Stop '+s.stop_no:'CH '+s.chain,s.position].join(' ')+' ('+s.reason+')').join('; '));
  const text=notes.join('\n');
  if(text){
   const lines=text.split('\n').reduce((n,t)=>n+Math.ceil(t.length/120),0);
-  xml=listSet(xml,'A28',text,null,form.noteStyle).replace(/<row r="28"[^>]*>/,t=>t.replace(/ (ht|customHeight)="[^"]*"/g,'').replace('>',' ht="'+Math.min(400,Math.max(20,14*lines+6))+'" customHeight="1">'))
+  xml=listSet(xml,'A28',text,null,form.noteStyle).replace(/<is><t [^>]*>[\s\S]*?<\/t><\/is>/g,t=>t.includes(listXML(text))?'<is>'+listNotes(text)+'</is>':t).replace(/<row r="28"[^>]*>/,t=>t.replace(/ (ht|customHeight)="[^"]*"/g,'').replace('>',' ht="'+Math.min(400,Math.max(20,14*lines+6))+'" customHeight="1">'))
  }
  return xml
 }
@@ -198,7 +207,30 @@ function fillForm(form,rows,head,skips=[],checks=new Map()){
  const styles=text('xl/styles.xml'),set=styles.match(/<cellXfs count="(\d+)">([\s\S]*?)<\/cellXfs>/),id=+form.xml.match(listCell('A28'))[1].match(/ s="(\d+)"/)?.[1]||0;
  const base=set[2].match(/<xf [^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g)[id],align=base.match(/<alignment([^>]*)\/>/)?.[1].replace(/ (wrapText|vertical)="[^"]*"/g,'')||'';
  const wrapped=base.match(/^<xf [^>]*?(?=\/?>)/)[0].replace(/ applyAlignment="[^"]*"/,'')+' applyAlignment="1"><alignment'+align+' vertical="top" wrapText="1"/>'+(base.match(/<protection[^>]*\/>/)?.[0]||'')+'</xf>';
- parts['xl/styles.xml']=styles.replace(set[0],()=>'<cellXfs count="'+(+set[1]+1)+'">'+set[2]+wrapped+'</cellXfs>');form={...form,noteStyle:+set[1]};
+ // The same lines and centring on every reading, and one decimal for the average.
+ const added=[wrapped],all=set[2].match(/<xf [^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g),styleOf=(xml,ref)=>xml.match(listCell(ref))?.[1].match(/ s="(\d+)"/)?.[1],made=new Map();
+ const own=(xf,k)=>xf.match(new RegExp(' '+k+'="(\\d+)"'))?.[1];
+ let sheet=form.xml;
+ const restyle=(ref,like,{num,border,centre})=>{
+  const id=styleOf(sheet,ref);if(id==null)return;
+  const key=[id,styleOf(form.xml,like),num,border,centre].join();
+  if(!made.has(key)){
+   let xf=all[id];const from=all[styleOf(form.xml,like)]||xf,set=(k,v)=>{if(v!=null)xf=own(xf,k)==null?xf.replace('<xf','<xf '+k+'="'+v+'"'):xf.replace(new RegExp(' '+k+'="\\d+"'),' '+k+'="'+v+'"')},use=k=>{xf=xf.replace(new RegExp(' '+k+'="[^"]*"'),'').replace('<xf','<xf '+k+'="1"')};
+   if(num){set('numFmtId',own(from,'numFmtId'));use('applyNumberFormat')}
+   if(border){set('borderId',own(from,'borderId'));use('applyBorder')}
+   use('applyAlignment');
+   const a=(xf.match(/<alignment([^>]*)\/>/)?.[1]||'').replace(/ vertical="[^"]*"/,'').replace(centre?/ horizontal="[^"]*"/:/$^/,'')+(centre?' horizontal="center"':'')+' vertical="center"';
+   xf=/<alignment/.test(xf)?xf.replace(/<alignment[^>]*\/>/,'<alignment'+a+'/>'):/\/>$/.test(xf)&&!/<\/xf>$/.test(xf)?xf.replace(/\/>$/,'><alignment'+a+'/></xf>'):xf.replace(/>/,'><alignment'+a+'/>');
+   made.set(key,+set0+added.push(xf)-1)
+  }
+  sheet=sheet.replace(listCell(ref),t=>t.replace(/ s="\d+"/,' s="'+made.get(key)+'"'))
+ },set0=set[1];
+ for(const row of listRows){
+  for(const c of ['N','O'])restyle(c+row,'R'+row,{border:true,centre:true});
+  for(const c of ['H','K','U'])restyle(c+row,c+row,{});
+  restyle('AD'+row,'AG'+row,{num:true})
+ }
+ parts['xl/styles.xml']=styles.replace(set[0],()=>'<cellXfs count="'+(+set[1]+added.length)+'">'+set[2]+added.join('')+'</cellXfs>');form={...form,xml:sheet,noteStyle:+set[1]};
  let types=text('[Content_Types].xml'),rels=text('xl/_rels/workbook.xml.rels'),book=text('xl/workbook.xml');
  // These describe the old contents. Excel rebuilds them.
  const drop=name=>{delete parts[name];types=types.replace(new RegExp('<Override [^>]*PartName="/'+name.replace(/\./g,'\\.')+'"[^>]*/>'),'')};
