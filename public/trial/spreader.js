@@ -15,7 +15,7 @@
 //     light. In the stored photo values, blur moves a half-way edge towards
 //     the dark side, which makes the base read small and the sand read big.
 const spreaderDefaults={pad:75.1,disc:75.1,base:8.4,height:74,tube:34.2};
-const spreaderLimits={discSeen:.47,view:10,aim:6,rms:.16,half:.09,loose:.12,rim:.9,refit:.12,metal:225,support:.45,gap:130,minRadius:45,hole:.86,sandyLeast:.92,sandyMost:1.12,ringSeen:.41,faintest:.38,near:.03,faint:.06,usual:.07,stated:[.9,1.13],unstated:[.88,1.25],slight:.025,sand:.006,sandAtMost:.022,sandLearnt:[.015,.018],tubeLow:.962,rough:.07,clear:.47,tubeSeen:.28,lens:.601};
+const spreaderLimits={discSeen:.47,view:10,aim:6,rms:.16,half:.09,loose:.12,rim:.9,refit:.12,firm:[.35,.25],metal:225,support:.45,gap:130,minRadius:45,hole:.86,sandyLeast:.92,sandyMost:1.12,ringSeen:.41,faintest:.38,near:.03,faint:.06,usual:.07,stated:[.9,1.13],unstated:[.88,1.25],slight:.025,sand:.006,sandAtMost:.022,sandLearnt:[.015,.018],tubeLow:.962,rough:.07,clear:.47,tubeSeen:.28,lens:.601};
 const LINEAR=(()=>{const t=new Float32Array(256);for(let i=0;i<256;i++)t[i]=255*Math.pow(i/255,2.2);return t})();
 function linearGray(data,w,h){
  const g=new Float32Array(w*h);
@@ -519,6 +519,12 @@ function spreaderFrame(data,w,h,dims){
    if(!pose.issue&&pose.rms>spreaderLimits.refit)for(let j=0;j<8;j++){
     const t=j*Math.PI/4,alt=fit(null,[2.5*Math.cos(t),2.5*Math.sin(t)]);
     if(!alt.issue&&alt.shift<6&&alt.rms<pose.rms)pose=alt
+   }
+   // Stones and shade beside the rim pull on the fit. Where most of the rim lies
+   // on one clean outline, that outline counts and they don't.
+   if(!pose.issue&&pose.rms>spreaderLimits.refit)for(const near of spreaderLimits.firm){
+    const alt=fit(null,null,near);
+    if(!alt.issue&&alt.support>=.6&&alt.gap<=60&&alt.rms<=spreaderLimits.refit){pose=alt;break}
    }
    return pose
   };

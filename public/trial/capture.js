@@ -33,6 +33,7 @@ function openPhone(){phoneOpen=true;cameraNote(true);$('camera').click()}
 // The phone may close the page while its camera is open, or before the photo has
 // been measured. So the place is noted when the camera opens, and the photo is
 // stored the moment it arrives. Both are cleared once its test is saved.
+const stopOf=s=>s?s.id+'|'+s.station:'';
 const cameraKey='sandpatch.camera.v1',arrivedKey=stamp=>'arrived-'+stamp;
 function cameraNote(open){
  persist(cameraKey,open?JSON.stringify({at:Date.now(),position:routeProgress?.slot?.position||positionNow(),spot:routeProgress?.slot?.key||''}):'')
@@ -62,6 +63,37 @@ let arrivedPhotos=[];
 function arrivedClear(stamp){
  arrivedPhotos=arrivedPhotos.filter(a=>a.stamp!==stamp);fieldStatus();
  return arrivedStore(stamp,()=>null).catch(()=>{})
+}
+// A refused photo makes room for the next one, but is not thrown away: the last
+// few go into the Finish day file. They are the first to go when space is short.
+const refusedMost=8,refusedRange=()=>IDBKeyRange.bound('refused-','refused-~');
+async function refusedKeep(a){
+ const e=await navigator.storage?.estimate?.().catch(()=>null);
+ if(e?.quota&&e.quota-e.usage<3e8)return arrivedClear(a.stamp);
+ arrivedPhotos=arrivedPhotos.filter(x=>x.stamp!==a.stamp);fieldStatus();
+ try{
+  const tx=await storeTx('drafts','readwrite');
+  await new Promise((ok,bad)=>{
+   const tab=tx.objectStore('drafts'),keys=tab.getAllKeys(refusedRange());
+   // A photo that has just been measured after all is gone, and stays gone.
+   const now=tab.get(arrivedKey(a.stamp));
+   now.onsuccess=()=>{if(!now.result)return;tab.put(now.result,'refused-'+a.stamp);tab.delete(arrivedKey(a.stamp));keys.result.slice(0,Math.max(0,keys.result.length+1-refusedMost)).forEach(k=>tab.delete(k))};
+   tx.oncomplete=ok;tx.onabort=tx.onerror=()=>bad(tx.error)
+  })
+ }catch(e){console.error('Refused photo',e);return arrivedClear(a.stamp)}
+}
+async function refusedFiles(since){
+ const tx=await storeTx('drafts','readonly');
+ const all=await new Promise((ok,bad)=>{const out=[],q=tx.objectStore('drafts').openCursor();q.onerror=()=>bad(q.error);
+  q.onsuccess=()=>{const c=q.result;if(!c)return ok(out);const v=c.value;if(/^(refused|arrived)-/.test(c.key)&&v.refused&&v.stamp>since)out.push({...v,bytes:new Blob([v.bytes],{type:v.type})});c.continue()}});
+ return all.sort((a,b)=>a.stamp-b.stamp).map((a,i)=>{
+  const stop=a.place.chain?'CH'+a.place.chain.replace('.','p'):a.spot?'Stop'+(+a.spot.split('-')[0]+1):'';
+  return ['Not read/'+[a.capturedAt.replace(/:/g,'').replace('T','_'),jobSlug(a.place.road),stop,jobSlug(a.position,32),i+1].filter(Boolean).join('_')+'.'+(/hei[cf]/.test(a.type)?'heic':/png/.test(a.type)?'png':'jpg'),a.bytes]
+ })
+}
+async function refusedTidy(before=Infinity){
+ const tx=await storeTx('drafts','readwrite');
+ return new Promise((ok,bad)=>{const tab=tx.objectStore('drafts'),q=tab.getAllKeys(refusedRange());q.onsuccess=()=>q.result.forEach(k=>{if(+String(k).slice(8)<before)tab.delete(k)});tx.oncomplete=ok;tx.onabort=tx.onerror=()=>bad(tx.error)})
 }
 // With the storage nearly full a test can hold only a small picture while the
 // photo itself is still kept here. It goes into the test before it is let go.
@@ -148,7 +180,7 @@ async function launchScanner(simulation){
  const s={slot:simulation?null:routeProgress?.slot,tool:currentTool(),video:$('liveView'),simulation,worker:null,auto:pref('autoShot')!=='0'};
  s.lens=phoneLens();captureSession=s;resetScanner(s);
  if(simulation)return takeSeries(s);
- s.locator=pref('autoGPS')==='0'?null:startLocator();
+ s.locator=pref('autoGPS')==='0'?null:startLocator(stopOf(routeProgress?.slot));
  try{
   if(!navigator.mediaDevices?.getUserMedia)throw Error('unavailable');
   const stream=await navigator.mediaDevices.getUserMedia({
@@ -371,13 +403,13 @@ function measureStill(s,shot){
 async function phoneShot(photo,kept=null,camera=kept?.camera){
  if(busy||captureSession||!routeCanStart())return;
  if(photo.type&&!/^image\//i.test(photo.type))return toast('Take a photo, not a video.');
- const s={slot:routeProgress?.slot,tool:kept?.tool||currentTool(),lens:phoneLens(),locator:pref('autoGPS')==='0'||kept&&Date.now()-kept.stamp>120000?null:startLocator()},capturedAt=kept?.capturedAt||now(),stamp=kept?.stamp||Date.now();
+ const s={slot:routeProgress?.slot,tool:kept?.tool||currentTool(),lens:phoneLens(),locator:pref('autoGPS')==='0'||kept&&Date.now()-kept.stamp>120000?null:startLocator(stopOf(routeProgress?.slot))},capturedAt=kept?.capturedAt||now(),stamp=kept?.stamp||Date.now();
  const url=URL.createObjectURL(photo),img=new Image(),shots=[];let failed='';
  const unread=()=>arrivedStore(stamp,old=>old&&{...old,refused:true}).catch(()=>{});
  busy=true;$('loading').textContent='Measuring the photo…';$('loading').hidden=false;showWork();warmStill();
  try{
   const head=await photo.arrayBuffer(),stated=photoLens(head),gps=gpsFromJPEG(head);
-  if(!kept)arrivedStore(stamp,()=>({...(camera?{camera}:{}),bytes:head,type:photo.type||'image/jpeg',capturedAt,stamp,position:s.slot?.position||positionNow(),place:placeNow(),tool:s.tool,run:s.slot?.id||'',spot:s.slot?.key||''})).catch(e=>console.error('Keep photo',e)).then(()=>arrivedAll()).then(all=>all.filter(a=>a.refused&&a.stamp<stamp).forEach(a=>arrivedClear(a.stamp)),()=>{});
+  if(!kept)arrivedStore(stamp,()=>({...(camera?{camera}:{}),bytes:head,type:photo.type||'image/jpeg',capturedAt,stamp,position:s.slot?.position||positionNow(),place:placeNow(),tool:s.tool,run:s.slot?.id||'',spot:s.slot?.key||''})).catch(e=>console.error('Keep photo',e)).then(()=>arrivedAll()).then(async all=>{for(const a of all)if(a.refused&&a.stamp<stamp)await refusedKeep(a)}).catch(()=>{});
   img.src=url;await img.decode();
   const W=img.naturalWidth,H=img.naturalHeight,long=Math.max(W,H),short=Math.min(W,H);
   if(stated&&!usualLens(stated))failed='The camera was zoomed. Set it to 1x and take the photo again.';

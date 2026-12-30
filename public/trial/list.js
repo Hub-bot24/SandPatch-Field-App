@@ -92,13 +92,14 @@ async function readForm(file){
 
 // Patches in walking order, three or four to a block, a new block for each lane.
 const listStone=v=>stoneSize(v)?+v:/asphalt/i.test(v)?'AC':v==='MicroSurfacing'?'Slurry':v||'';
+const stopName=s=>{const ch=typeof slotChain==='function'?slotChain(s):s.chain;return ch===''?'Stop '+(s.station+1):'CH '+ch};
 function listSpot(r){
- const s=r.m.route,f=r.fields,offset=String(f.offset??'').trim();
+ const s=r.m.route,f=r.fields,ch=typeof chainFor==='function'?chainFor(r):f.chain,offset=String(f.offset??'').trim();
  const names={'Left WP':'LWP','Right WP':'RWP',Shoulder:'SH','Centre line':'CL'},bits=String(r.m.position||'').split(' · '),path=bits.at(-1),lane=bits[0]==='Centre lane'?'Centre':s?(s.lane>1||/Lane/.test(s.position)?'L'+s.lane:''):bits[0].match(/^Lane (\d+)$/)?'L'+bits[0].slice(5):'';
  const side=/shoulder$/.test(path)?path.replace(' shoulder','')+' SH':names[path]||path;
  const spot=[lane,side].filter(Boolean).join(' ');
  // Only a volume may put a bare 100 in this column: the form reads it as 100 mL.
- return {group:JSON.stringify([s?.id,s?.station,f.chain,s?s.side+(s.lane||1):lane||side]),chain:f.chain!==''&&f.chain!=null&&Number.isFinite(+f.chain)?+f.chain:s?'Stop '+(s.station+1):'',offset:[offset,spot].filter(Boolean).join(' ')||'',direction:s?(typeof laneWay==='function'?laneWay(s):s.direction):f.direction||''}
+ return {group:JSON.stringify([s?.id,s?.station,f.chain,s?s.side+(s.lane||1):lane||side]),chain:ch!==''&&ch!=null&&Number.isFinite(+ch)?+ch:s?'Stop '+(s.station+1):'',offset:[offset,spot].filter(Boolean).join(' ')||'',direction:s?(typeof laneWay==='function'?laneWay(s):s.direction):f.direction||''}
 }
 // The form takes diameters to the nearest 1 mm and works from those.
 function listReading(r){
@@ -188,13 +189,14 @@ function listPage(form,page,head,skips,flags=[],checks=new Map()){
  // The same remark is written once, with every patch it is about.
  const remarks=new Map();
  for(const [,r] of page.rows)if(checks.has(r.id)){const s=listSpot(r),text=checks.get(r.id);remarks.set(text,[...(remarks.get(text)||[]),[typeof s.chain==='number'?'CH '+s.chain:s.chain,s.direction,s.offset].filter(x=>x!=='').join(' ')])}
+ if(typeof chainNotes==='function')notes.push(...chainNotes(page.rows.map(([,r])=>r)));
  if(typeof bendNotes==='function')notes.push(...bendNotes(page.rows.map(([,r])=>r)));
  for(const [text,spots] of remarks)notes.push('Please check '+spots.join(', ')+': '+text)
  if(form.first.AM)notes.push('Allowances: L/m² from '+guideTable[head.guide]+(head.proposed?', '+head.proposed+' mm proposed':'')+'.',...told);
- if(form.first.AM&&lanes.length)notes.push('Variable spray rate: consider a variable spray rate. The allowance differs by 0.3 L/m² or more across the lane at: '+lanes.map(x=>(x.stop.chain===''?'Stop '+(x.stop.station+1):'CH '+x.stop.chain)+' '+x.place+(x.sure?'':x.rough?' (from an estimated size)':' (borderline)')).join('; ')+'.');
- for(const s of skips.filter(s=>s.open))notes.unshift(s.reason.replace(/^\w+ not finished/,t=>t.toUpperCase())+'. Next: '+[s.stop_no?'Stop '+s.stop_no:'CH '+s.chain,s.position].join(' ')+'.');
+ if(form.first.AM&&lanes.length)notes.push('Variable spray rate: consider a variable spray rate. The allowance differs by 0.3 L/m² or more across the lane at: '+lanes.map(x=>stopName(x.stop)+' '+x.place+(x.sure?'':x.rough?' (from an estimated size)':' (borderline)')).join('; ')+'.');
+ for(const s of skips.filter(s=>s.open))notes.unshift(s.reason.replace(/^\w+ not finished/,t=>t.toUpperCase())+'. Next: '+[s.stop_no&&!s.chain?'Stop '+s.stop_no:'CH '+s.chain,s.position].join(' ')+'.');
  skips=skips.filter(s=>!s.open);
- if(skips.length)notes.push('Not tested: '+skips.map(s=>[s.stop_no?'Stop '+s.stop_no:'CH '+s.chain,s.position].join(' ')+' ('+s.reason+')').join('; '));
+ if(skips.length)notes.push('Not tested: '+skips.map(s=>[s.stop_no&&!s.chain?'Stop '+s.stop_no:'CH '+s.chain,s.position].join(' ')+' ('+s.reason+')').join('; '));
  const text=notes.join('\n');
  if(text){
   const lines=text.split('\n').reduce((n,t)=>n+Math.ceil(t.length/120),0);

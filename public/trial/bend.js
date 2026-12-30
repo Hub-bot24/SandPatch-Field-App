@@ -6,7 +6,7 @@
 const bendNames=['N','NE','E','SE','S','SW','W','NW'];
 const turnOf=(a,b)=>((a-b)%360+540)%360-180;
 const bendBack=d=>bendNames[(bendNames.indexOf(d)+4)%8];
-function bendFix(r){const g=r.m.gps;return Number.isFinite(g?.lat)&&Number.isFinite(g?.lon)&&g.acc>0&&g.acc<=20?g:null}
+function bendFix(r){const g=r.m.gps;return !g?.shared&&Number.isFinite(g?.lat)&&Number.isFinite(g?.lon)&&g.acc>0&&g.acc<=20?g:null}
 // From one stop to the next, in metres. The same spot at both stops is best, as
 // spots across a wide road would tilt a short leg.
 function bendLeg(a,b){
@@ -90,7 +90,7 @@ function bendNotes(rows){
  const say=new Map(),unsure=new Set();
  for(const r of rows){
   const s=r.m.route;if(!s)continue;
-  const stop=s.chain===''?'Stop '+(s.station+1):'CH '+s.chain,way=laneWay(s);
+  const ch=typeof slotChain==='function'?slotChain(s):s.chain,stop=ch===''?'Stop '+(s.station+1):'CH '+ch,way=laneWay(s);
   if(!laneSure(s))unsure.add(stop);
   if(way!==s.direction&&s.side!=='M'){const k='The lane that starts as '+s.direction+' runs '+way+' at ';if(!say.has(k))say.set(k,new Set());say.get(k).add(stop)}
  }

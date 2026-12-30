@@ -16,9 +16,34 @@ function displayOutcome(kind,title,message,action,fn){
 }
 outcome.oncancel=e=>{if(outcome.className==='saving')e.preventDefault()};
 function gpsLabel(state){
- $('outGPS').textContent=state.gps&&Number.isFinite(state.gps.acc)?(state.gps.acc>20?'Weak GPS':'GPS attached')+' · ±'+Math.ceil(state.gps.acc)+' m':state.gps?'Photo GPS attached':$('locate').disabled?'Finding GPS… Stay at this patch.':'No GPS saved. '+(state.imported?'This photo has none in it.':pref('autoGPS')==='0'?'It is turned off in Field preferences.':typeof locationHelp==='function'?locationHelp():'');
- const far=typeof routeFar==='function'?routeFar(state,records)||typedFar(records.find(r=>r.id===recordId),state.gps):'';if(far)$('outGPS').textContent=far;
+ $('outGPS').textContent=state.gps&&Number.isFinite(state.gps.acc)?(state.gps.acc>20?'Weak GPS':'GPS attached')+' · ±'+Math.ceil(state.gps.acc)+' m':state.gps?'Photo GPS attached':$('locate').disabled?'GPS comes in by itself. Carry on.':'No GPS saved. '+(state.imported?'This photo has none in it.':pref('autoGPS')==='0'?'It is turned off in Field preferences.':typeof locationHelp==='function'?locationHelp():'');
+ const far=typeof routeFar==='function'?routeFar(state,records)||typedFar(records.find(r=>r.id===recordId),state.gps):'';askShow(records.find(r=>r.id===recordId),far);
  $('outGPS').className=!far&&(state.gps&&!(state.gps.acc>20)||$('locate').disabled)?'':'gpsWarn';
+}
+// A stop or direction that cannot be right is asked about in the place of the road
+// drawing, so it is in view on every phone. The next photo never waits for it.
+const askDone=new Set();
+function askFor(row,far){
+ const s=row.m.route,k=typeof kmAt==='function'&&kmAt(s);
+ // Not having moved is a question about the stop, driving on about the photo.
+ if(far)return {text:far,key:/same place/.test(far)?'same|'+s.id+'|'+s.station:row.id,fix:'Change the stop',ok:'It is right',go:()=>{outcome.close();routeMoveMenu(routePlace(routeActive(),s.station)+(/same place/.test(far)?0:1))}};
+ if(k?.ask){
+  const set=v=>{routeEdit(p=>{(p.km.turns??={})[s.station]=v});gpsPlaced(row)};
+  return {text:'You turned round before Stop '+(s.station+1)+'. Did you go back, or does the road turn here?',key:'turn|'+s.id+'|'+s.station,fix:'I went back',ok:'The road turns',go:()=>{set(-1);return true},yes:()=>set(1)}
+ }
+ const way=typeof wayAsk==='function'?wayAsk(row):'';
+ return way?{text:way,key:'way|'+s.id,fix:'Change the direction',ok:'It is right',go:()=>{outcome.close();routeCorrect()}}:null
+}
+function askShow(row,far){
+ const s=row?.m.route,q=s&&outcome.className.startsWith('passed')?askFor(row,far):null;
+ if(!q||askDone.has(q.key)){if(far&&!q)$('outGPS').textContent=far;return}
+ const box=$('outOdd');
+ if(!box.hidden&&!box.querySelector?.('#askFix')){$('outGPS').textContent=q.text;$('outMap').hidden=true;return}
+ $('outGPS').textContent='';outcome.className='passed odd';$('outTitle').textContent='Saved. Please check it';
+ box.hidden=false;box.innerHTML='<span>'+esc(q.text)+'</span><div class="askRow"><button class="btn" id="askFix">'+q.fix+'</button><button class="btn" id="askOk">'+q.ok+'</button></div>';$('outMap').hidden=true;
+ const done=()=>{askDone.add(q.key);box.hidden=true;outcome.className='passed';$('outTitle').textContent='Saved on device';if(routeProgress?.slot&&routeActive()?.id===s.id)outMapShow(s)};
+ $('askFix').onclick=()=>{try{if(q.go()===true)done()}catch(e){toast(e.message)}};
+ $('askOk').onclick=()=>{try{q.yes?.();done()}catch(e){toast(e.message)}}
 }
 // After a save there is one thing to do: photograph the next patch. The button
 // opens the camera itself. Closing the camera again comes back to this screen.
@@ -137,7 +162,27 @@ async function autoResult(gpsPromise,attemptID){
  for(const step of [()=>stoneSaved(row,true),syncExcel,stationUpdate,update,()=>savedFeedback(row,oddCheck(row))])try{step()}catch(e){console.error(e);if(outcome.className==='saving')displayOutcome('passed','Saved on device',depthText(row.m),'Next patch photo',openScanner)}
  if(!stored){const kept=[...keptRows.values()].find(k=>k.row===row);if(kept)keptFeedback(row,kept)}
  if(!gpsPromise||row.m.gps)return;
- settleLocation(gpsPromise,row,seq,state)
+ gpsPending.add(row);settleLocation(gpsPromise,row,seq,state)
+}
+const gpsPending=new Set();
+// A patch that got no GPS takes that of another patch at the same stop, a few
+// metres away, and says so. The chainage never uses it.
+async function gpsShare(stop){
+ if(pref('autoGPS')==='0')return 0;let n=0;
+ const at=r=>Date.parse(r.fields.date)||r.time,here=records.filter(r=>r.m.route&&!r.m.sample&&r.m.route.id===stop.id&&r.m.route.station===stop.station),own=here.filter(r=>r.m.gps?.acc<=30&&!r.m.gps.shared);
+ if(own.length)for(const r of here){
+  if(r.m.gps||r.m.gpsOff||r.m.imported||gpsPending.has(r)||!values(r.m).depth)continue;
+  const from=own.reduce((a,b)=>Math.abs(at(b)-at(r))<Math.abs(at(a)-at(r))?b:a);if(Math.abs(at(from)-at(r))>432e5)continue;
+  const fix={...from.m.gps,acc:Math.round(from.m.gps.acc+15),source:'Another patch at this stop',shared:true};
+  while(busy)await new Promise(k=>setTimeout(k,60));
+  try{
+   if(!await addGPSIfUnchanged(r,fix))continue;
+   const cached=records.find(x=>x.id===r.id);if(cached&&!cached.m.gps)cached.m.gps=fix;
+   if(recordId===r.id&&!m.gps&&!m.gpsOff){m.gps=fix;roadView();update()}
+   n++;syncExcel();if(typeof gpsPlaced==='function')gpsPlaced(r)
+  }catch(e){console.error('GPS of the stop',e)}
+ }
+ return n
 }
 async function settleLocation(gpsPromise,row,seq,state){
  // A slow GPS fix belongs only to this capture, even after the next shot starts.
@@ -145,17 +190,25 @@ async function settleLocation(gpsPromise,row,seq,state){
   const fix=await gpsPromise;
   // A save under way, such as ruler readings, goes first.
   while(busy)await new Promise(r=>setTimeout(r,60));
-  if(!fix){if(seq!==loadSeq&&typeof toast==='function')toast('The last test has no GPS.');return}
+  gpsPending.delete(row);
+  if(!fix){
+   if(row.m.route)await gpsShare(row.m.route);
+   const now=records.find(r=>r.id===row.id)||row;
+   if(typeof toast==='function')toast(now.m.gps?testName(row)+' got its GPS from another patch at this stop.':testName(row)+' has no GPS'+(row.m.route?' yet. The next patch at this stop can fill it in':'')+'. Carry on.');
+   return
+  }
   if(seq===loadSeq&&m===state&&!state.gps){state.gps=fix;roadView();update()}
   const attached=await addGPSIfUnchanged(row,fix);
   if(attached){
    if(recordId===row.id&&!m.gps&&!m.gpsOff){m.gps=fix;roadView();update()}
    const cached=records.find(r=>r.id===row.id);
    if(cached&&!cached.m.gps)cached.m.gps=fix;
-   syncExcel();farToast(row,fix)
+   syncExcel();farToast(row,fix);if(typeof gpsPlaced==='function')gpsPlaced(row)
+   if(row.m.route)await gpsShare(row.m.route)
   }else if(seq===loadSeq&&recordId===row.id){dirty=true;toast('Review the location and update the saved test.')}
  }catch{if(seq===loadSeq){dirty=true;toast('GPS update failed. Update the test to retry.')}}
  finally{
+  gpsPending.delete(row);
   if(seq===loadSeq&&m===state){
    $('locate').disabled=false;
    if(outcome.open&&outcome.className.startsWith('passed'))gpsLabel(state)
@@ -164,7 +217,7 @@ async function settleLocation(gpsPromise,row,seq,state){
 }
 // The fix came after the saved screen was closed, so its warning needs a place.
 function farToast(row,fix){
- const far=recordId===row.id&&outcome.open?'':routeFar({...row.m,gps:fix},records)||typedFar(row,fix);
+ const far=recordId===row.id&&outcome.open?'':routeFar({...row.m,gps:fix},records)||typedFar(row,fix)||(typeof wayAsk==='function'?wayAsk(records.find(r=>r.id===row.id)):'');
  if(far)toast(testName(row)+'. '+far)
 }
 // A ruler or tape test is often saved before the phone has a fix.
@@ -178,7 +231,7 @@ async function lateGPS(seq,fix){
   if(await addGPSIfUnchanged(row,fix)){
    const cached=records.find(r=>r.id===row.id);if(cached&&!cached.m.gps)cached.m.gps=fix;
    if(here&&!m.gps){m.gps=fix;roadView();update()}
-   syncExcel();farToast(row,fix)
+   syncExcel();farToast(row,fix);if(typeof gpsPlaced==='function')gpsPlaced(row)
   }
  }catch{toast('GPS could not be added to the last test. Open it in Register and use GPS there.')}
  finally{if(here&&outcome.open&&outcome.className.startsWith('passed'))gpsLabel(m)}

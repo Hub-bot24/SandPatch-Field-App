@@ -32,7 +32,7 @@ function jobFile(rows){
 function jobPhoto(r,i,retake){
  const mime=(r.blob?.type||'').toLowerCase(),format=mime.replace(/^image\//,'')||String(r.m.name||'').split('.').pop().toLowerCase();
  if(!r.blob?.size||!/^jpe?g$|^(png|webp|gif|heic|heif|avif|bmp)$/.test(format))throw Error('Photo missing or unsupported for '+r.id+'. Keep the original and check the register.');
- const f=r.fields,chain=String(f.chain??'').trim();
+ const f=r.fields,chain=String(typeof chainOf==='function'?chainOf(r):f.chain??'').trim();
  const bits=[jobDay(r),jobSlug(f.road)||'Road',chain?'CH'+jobSlug(chain.replace('.','p'),14):r.m.route?.chain===''?'Stop'+(r.m.route.station+1):'NoCH',jobSlug(r.m.position,r.m.route?.lane>1||/^Centre lane/.test(r.m.position)?32:18),String(i+1).padStart(3,'0'),jobSlug(r.id,12)];
  return (retake?'Retakes/':'Photos/')+bits.filter(Boolean).join('_')+'.'+(format==='jpeg'?'jpg':format)
 }
@@ -40,7 +40,7 @@ async function jobZip(rows,report=()=>{}){
  if(!rows.length||rows.length>jobCount||rows.some(r=>r.m.sample||jobKey(r)!==jobKey(rows[0]))||new Set(rows.map(r=>r.id)).size!==rows.length)throw Error('Check the selected records.');
  const entries=[],results=[],meta=[],checks=checkColumn(rows);
  for(const [i,r] of rows.entries()){
-  const data=dataRow(r),path=jobPhoto(r,i,data.status==='Retake'),{blob,...record}=r;
+  const data=bookRow(r),path=jobPhoto(r,i,data.status==='Retake'),{blob,...record}=r;
   entries.push([path,blob]);results.push({...data,check:checks.get(r.id)||'',photo:path,photoFile:path});
   meta.push({path,record,type:blob.type,size:blob.size})
  }
