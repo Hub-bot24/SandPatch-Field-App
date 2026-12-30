@@ -47,7 +47,7 @@ function revise(db,t){
  return {active:t.id,list:[saved,...db.list.filter(d=>d.id!==t.id)],history:previous?[previous,...(db.history||[])]:db.history||[]}
 }
 function toolColumns(d){
- return {spreader:d?.name,marking:d?.mark,device_id:d?.id,revision:d?.rev,measured_on:d?.date,dimensions_status:d?(d.verified?'Operator confirmed':'Unconfirmed'):'',device_volume_mL:d?.vol,cylinder_OD_mm:d?.tube,height_above_disc_mm:d?.height,disc_OD_mm:d?.disc,pad_OD_mm:d?.pad,base_thickness_mm:d?.base,rubber_thickness_mm:d?.rubber,equipment_note:d?.note?.replace('Operator states 50 mL when filled level.','Volume 50 mL, lab calibrated.')}
+ return {spreader:d?.name,marking:d?.mark,device_id:d?.id,revision:d?.rev,measured_on:d?.date,dimensions_status:d?(d.verified?'Operator confirmed':d.id===firstTool.id&&d.vol===50?'Volume lab calibrated':'Not confirmed'):'',device_volume_mL:d?.vol,cylinder_OD_mm:d?.tube,height_above_disc_mm:d?.height,disc_OD_mm:d?.disc,pad_OD_mm:d?.pad,base_thickness_mm:d?.base,rubber_thickness_mm:d?.rubber,equipment_note:d?.note?.replace('Operator states 50 mL when filled level.','Volume 50 mL, lab calibrated.')}
 }
 function toolText(d){
  if(!d)return 'No spreader recorded';

@@ -95,7 +95,7 @@ function oddTwin(row,rows){
  const mine=oddRings(row),mean=values(row.m).mean;if(!mine.length||!mean)return null;
  return rows.find(r=>{
   if(r.id===row.id||r.m.sample||r.time>=row.time||row.time-r.time>432e5)return false;
-  const was=values(r.m).mean,a=row.m.gps,b=r.m.gps;if(!was||Math.abs(was/mean-1)>.015)return false;
+  const was=values(r.m).mean,a=row.m.gps?.shared?null:row.m.gps,b=r.m.gps?.shared?null:r.m.gps;if(!was||Math.abs(was/mean-1)>.015)return false;
   if(a?.acc&&b?.acc&&groundGap(a,b)>a.acc+b.acc+20)return false;
   return oddRings(r).some(x=>mine.some(y=>x.length===y.length&&ringGap(x,y)<oddSame))
  })||null
@@ -117,7 +117,7 @@ function checkColumn(rows,all=records){
  for(const r of rows){
   if(r.m.sample||!values(r.m).depth)continue;
   const near=real.filter(x=>oddClean(x.fields.road)===oddClean(r.fields.road)),twin=oddTwin(r,near);
-  const text=[oddReading(r,near.filter(x=>x.time<r.time))||oddReading(r,near),twin&&'Looks like the same patch as '+testName(twin)+'.',routeFar(r.m,near)||typedFar(r),placeMissing(r).length&&'No '+placeMissing(r).join(' or ')+' set.',...sandNotes(r)].filter(Boolean).join(' ');
+  const text=[oddReading(r,near.filter(x=>x.time<r.time))||oddReading(r,near),twin&&'Looks like the same patch as '+testName(twin)+'.',routeFar(r.m,near)||typedFar(r),placeMissing(r).length&&'Not filled in: '+placeMissing(r).join(', ')+'.',!r.m.gps&&r.m.burst&&pref('autoGPS')!=='0'&&'No GPS on this test.',r.m.gps?.shared&&'The GPS is from another patch at this stop.',...sandNotes(r)].filter(Boolean).join(' ');
   if(text)out.set(r.id,text)
  }
  return out

@@ -88,7 +88,8 @@ function compareBurst(rows,volume) {
  const diameters=columns.map(med);
  // On a very wide patch the same share is more millimetres. Where blown sand was
  // taken off the edge can't be placed as sharply; the depths still have to agree.
- const share=rows.some(r=>r.shade?.film)||sandRanges(rows)?.02:.01;
+ // Where every look is an estimate, its range is far wider than that.
+ const about=sandRanges(rows),share=about&&rows.every(r=>r.shade?.estimate)?.025:about||rows.some(r=>r.shade?.film)?.02:.01;
  const ok=spread.every((v,i)=>v<=Math.max(MAX_AXIS_RANGE_MM,share*diameters[i])) && depthRange<=Math.max(MAX_DEPTH_RANGE_MM,MAX_DEPTH_RANGE*med(depths));
  return {ok,reason:ok?'ok':'disagree',spread,depthRange,diameters:ok?diameters:null};
 }

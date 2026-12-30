@@ -41,10 +41,10 @@ async function dayForms(rows,all,saved){
  }
  return {forms,failed}
 }
-async function dayZip(rows,forms,all,report=()=>{}){
+async function dayZip(rows,forms,all,report=()=>{},unread=[]){
  const lanes=laneColumn(all.filter(r=>!r.m.sample)),checks=checkColumn(rows,all),photos=[],items=[],results=[],lost=[];
  for(const [i,r] of rows.entries()){
-  const data={...dataRow(r),lane_check:lanes.get(r.id)||'',check:checks.get(r.id)||''},{blob,...row}=r;
+  const data=bookRow(r,{lane_check:lanes.get(r.id)||'',check:checks.get(r.id)||''}),{blob,...row}=r;
   // One unreadable photo must not hold back the rest of the day.
   try{
    const path=jobPhoto(r,i,data.status==='Retake'),crc=await blobCrc(blob);
@@ -53,7 +53,7 @@ async function dayZip(rows,forms,all,report=()=>{}){
   report(i+1,rows.length)
  }
  const jobs=new Set(rows.map(jobKey)),skips=routeSkips().filter(s=>jobs.has(jobKey({fields:s})));
- const zip=await storeZip([...forms,['SandPatch results.xlsx',bookFor(results,skips)],...photos,[dayBackup,new Blob([JSON.stringify({items,profiles:toolsDB,plans:routeStore.plans})])]]);
+ const zip=await storeZip([...forms,['SandPatch results.xlsx',bookFor(results,skips)],...photos,...unread,[dayBackup,new Blob([JSON.stringify({items,profiles:toolsDB,plans:routeStore.plans})])]]);
  return {zip,lost,photos:photos.length}
 }
 // Read a Finish day ZIP back. Only ZIPs written by storeZip are accepted.
@@ -80,7 +80,9 @@ async function finishDay(){
  const box=$('dayBox'),active=()=>box===$('dayBox')&&$('modal').open,phase=s=>{if(!active())throw Error('Cancelled');$('dayPhase').textContent=s};
  try{
   // The last patch may still be waiting for its GPS.
-  if(locator?.shot&&!locator.done){phase('Waiting for GPS on the last patch…');await locator.promise;await new Promise(r=>setTimeout(r,500))}
+  if(gpsWaits.size){phase('Waiting for GPS on the last patch…');await Promise.race([Promise.all([...gpsWaits].map(s=>s.promise)),new Promise(r=>setTimeout(r,6000))]);for(const s of [...gpsWaits])s.finish();await new Promise(r=>setTimeout(r,500))}
+  const stops=new Map(records.filter(r=>r.m.route&&!r.m.gps&&!r.m.sample).map(r=>[r.m.route.id+'|'+r.m.route.station,r.m.route]));
+  for(const s of stops.values())await gpsShare(s);
   const at=Date.now(),all=await allRows(),mine=all.filter(r=>!r.m.sample),fresh=mine.filter(r=>r.time>dayAt());
   if(!mine.length){phase('No saved tests yet.');box.querySelector('progress').hidden=true;return}
   // Nothing new: make the last day's file again, in case it was lost.
@@ -92,7 +94,8 @@ async function finishDay(){
   const step=async i=>{
    const label=parts.length>1?' '+(i+1)+' of '+parts.length:'';
    box.innerHTML='<p id="dayPhase" role="status"></p><progress max="100" value="0"></progress>';phase('Adding photos'+(label?', part'+label:'')+'…');
-   const {zip,lost,photos}=await dayZip(parts[i],i?[]:forms,all,(n,total)=>{if(!active())throw Error('Cancelled');box.querySelector('progress').value=90*n/total});
+   const unread=i?[]:await refusedFiles(fresh.length?dayAt():0).catch(e=>{console.error('Refused photos',e);return []});
+   const {zip,lost,photos}=await dayZip(parts[i],i?[]:forms,all,(n,total)=>{if(!active())throw Error('Cancelled');box.querySelector('progress').value=90*n/total},unread);
    phase('Checking the file…');
    let good=true;try{good=(await unpackDay(zip)).rows.length===photos}catch(e){console.error(e);good=false}
    if(!active())return;
@@ -100,12 +103,12 @@ async function finishDay(){
    const line=(ok,html)=>'<li class="'+(ok?'good':'warn')+'">'+html+'</li>';
    dayOffer(box,zip,stem+(parts.length>1?'-part'+(i+1)+'of'+parts.length:'')+'.zip',
     '<ul class="dayList">'+(i?'':(!saved?line(0,'Your Excel form is not chosen yet, so it is left out.<br><button class="textBtn" id="dayForm">Choose my form</button><input type="file" id="dayFormFile" hidden><span id="dayFormError" class="fieldWarn" role="alert"></span>'):(forms.length?line(1,'Your Excel form, filled: '+esc(forms.map(f=>f[0].slice(13,-5)).join(', '))):'')+failed.map(f=>line(0,esc(f))).join('')))+
-    line(1,dayCount(photos,fresh.length&&fresh.length<mine.length?'new photo':'photo'))+(good?line(1,'Backup of these tests'):line(0,'The backup part did not pass its check. Use Save backup as well.'))+
-    lost.map(r=>line(0,'A photo could not be read: '+esc([r.fields.road,r.fields.chain?'CH '+r.fields.chain:'',r.m.position].filter(Boolean).join(' · ')||r.id)+'. Its readings are in the results sheet, but it is not in the backup.')).join('')+
+    line(1,dayCount(photos,fresh.length&&fresh.length<mine.length?'new photo':'photo'))+(unread.length?line(1,dayCount(unread.length,'photo')+' the app could not read'):'')+(good?line(1,'Backup of these tests'):line(0,'The backup part did not pass its check. Use Save backup as well.'))+
+    lost.map(r=>line(0,'A photo could not be read: '+esc([r.fields.road,chainFor(r)?'CH '+chainFor(r):'',r.m.position].filter(Boolean).join(' · ')||r.id)+'. Its readings are in the results sheet, but it is not in the backup.')).join('')+
     (keptDraft?line(0,keptDrafts.length===1?'1 unsaved test is not in this file. Open it from the start screen.':keptDrafts.length+' unsaved tests are not in this file. Open them from the start screen.'):'')+'</ul>',
     parts.length>1?'Save part'+label:'Save the day',()=>{
      if(i+1<parts.length)return step(i+1).catch(fail);
-     persist(dayKey,String(at));if(!unsafe)persist(backupKey,String(Math.max(at,+pref(backupKey)||0)));syncExcel();
+     persist(dayKey,String(at));if(!unsafe)persist(backupKey,String(Math.max(at,+pref(backupKey)||0)));syncExcel();refusedTidy(at-3*864e5).catch(()=>{});
      box.innerHTML='<p><b>'+dayCount(rows.length,'test')+' handed over.</b></p><p>The phone cannot see whether the file arrived, so check it is where you put it. Your tests also stay on this phone.</p><button class="btn primary full" id="dayDone">Done</button>';on('dayDone',closeM)
     });
    if($('dayForm')){

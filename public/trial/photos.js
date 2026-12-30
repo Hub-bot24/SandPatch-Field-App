@@ -114,6 +114,7 @@ function keptDrop(...ids){const list=keptList(),left=list.filter(x=>!ids.include
 // Returns whether the reading is in the database, if only with a small photo. The
 // note above is no proof: with the storage full it can be gone at the next start.
 async function keptHold(row,edit=false,why=null){
+ if(typeof refusedTidy==='function')within(refusedTidy(),5000).catch(()=>{});
  const kept={row,edit,note:row.id,small:'',why};
  keptNote(row,edit);await keptSmall(kept);
  keptRows.set(row.id,kept);keptWait=2000;keptSoon();return !!kept.small

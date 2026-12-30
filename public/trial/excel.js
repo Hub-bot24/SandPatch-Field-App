@@ -24,7 +24,9 @@ function zipParts(parts){
 }
 // Columns: heading, field, width, number format. Those before the bar print; the
 // rest stay on the sheet, to the right.
-const bookNumber={depth:'0.00',one:'0.0',whole:'0',plain:'General',place:'0.000000',date:'dd/mm/yyyy',time:'hh:mm'};
+const bookNumber={depth:'0.00',one:'0.0',whole:'0',plain:'General',place:'0.000000',date:'dd/mm/yyyy',time:'hh:mm',allow:'+0.0;-0.0;0.0'};
+// One line of the workbook. `time` keeps patches taken in the same minute in order.
+const bookRow=(r,more)=>({...dataRow(r),time:r.time,...(typeof allowanceColumns==='function'?allowanceColumns(r):{}),...more});
 function bookSheets(rows,skips){
  const has=k=>rows.some(r=>r[k]!=null&&r[k]!==''),when=(list,ok)=>ok?list:[];
  const place=[['Road','road',24],['Stop','stop_no',8,'whole'],['Chainage (m)','chain',12,'plain'],['Direction','direction',11],...when([['Direction at the start','lane_name',11]],rows.some(r=>r.lane_name&&r.lane_name!==r.direction)),...when([['Direction check','direction_check',11]],has('direction_check')),['Position','position',22]].filter(c=>c[1]==='road'||c[1]==='position'||has(c[1])||c[1]==='chain'&&!has('stop_no'));
@@ -32,8 +34,8 @@ function bookSheets(rows,skips){
  const gps=[['Latitude','lat',13,'place'],['Longitude','lon',13,'place'],['GPS ± (m)','accuracy_m',10,'whole']];
  const photo=when([['Photo file','photoFile',60]],has('photoFile')),day=[['Date','date',12,'date'],['Time','clock',8,'time']];
  return {
-  'Test results':[['No.','no',6,'whole'],...place,...when([['Existing stone (mm)','existing_stone_mm',11,'whole']],has('existing_stone_mm')),...[1,2,3,4].map(i=>['D'+i+' (mm)','D'+i+'_mm',9,'one']),['Mean Ø (mm)','mean_mm',10,'one'],['Texture depth (mm)','MTD_mm',11,'depth'],['How measured','status',22],...when([['Please check','check',46]],has('check')),...day,null,
-   ...when([['Across the lane','lane_check',46]],has('lane_check')),...when([['Surface for seal design','existing_surface',22],['Texture, 0.1 mm','texture_1dp_mm',11,'one']],has('existing_surface')),['Volume (mL)','volume_mL',10,'plain'],...job,['Offset (m)','offset',10,'plain'],...gps,['Spreader','spreader',20],['Spreader No.','marking',14],['Lighting','lighting',16],['Notes','notes',46],...when([['Chainage source','chain_source',18]],has('chain_source')),...photo,['Test ID','id',52]],
+  'Test results':[['No.','no',6,'whole'],...place,...when([['Existing stone (mm)','existing_stone_mm',11,'whole']],has('existing_stone_mm')),...[1,2,3,4].map(i=>['D'+i+' (mm)','D'+i+'_mm',9,'one']),['Mean Ø (mm)','mean_mm',10,'one'],['Texture depth (mm)','MTD_mm',11,'depth'],['How measured','status',22],...when([['Allowance (L/m²)','allowance_Lm2',12,'allow'],['Allowance from','allowance_from',20]],has('allowance_Lm2')),...when([['Please check','check',46]],has('check')),...day,null,
+   ...when([['Across the lane','lane_check',46]],has('lane_check')),...when([['Surface for seal design','existing_surface',22],['Texture, 0.1 mm','texture_1dp_mm',11,'one']],has('existing_surface')),['Volume (mL)','volume_mL',10,'plain'],...job,['Offset (m)','offset',10,'plain'],...gps,['Spreader','spreader',20],['Spreader No.','marking',14],...when([['Lighting','lighting',16]],rows.some(r=>r.lighting&&r.lighting!=='Unconfirmed')),['Notes','notes',46],...when([['Chainage source','chain_source',18]],has('chain_source')),...photo,['Test ID','id',52]],
   'Equipment':[['Tests','tests',14],['Spreader','spreader',22],['Spreader No.','marking',14],['Revision','revision',10,'whole'],['Measured on','measured_on',14],['Dimensions','dimensions_status',20],['Volume (mL)','device_volume_mL',10,'plain'],['Tube Ø (mm)','cylinder_OD_mm',10,'one'],['Tube height (mm)','height_above_disc_mm',11,'one'],['Disc Ø (mm)','disc_OD_mm',10,'one'],['Pad Ø (mm)','pad_OD_mm',10,'one'],['Disc + pad (mm)','base_thickness_mm',11,'one'],['Rubber (mm)','rubber_thickness_mm',10,'one'],['Service notes','equipment_note',40],null,['Device ID','device_id',42]],
   'Capture checks':[['No.','no',6,'whole'],['Capture','capture_mode',20],['How measured','status',22],['Scale','scale',22],...when([['Photo mean Ø (mm)','spreader_mean_mm',12,'one'],['Before correction (mm)','spreader_uncorrected_mm',12,'one'],['Correction','spreader_correction',11],['Mean Ø used (mm)','mean_mm',12,'one']],has('spreader_mean_mm')),['Series check','burst_status',14],['Axis spread (mm)','max_axis_range_mm',11,'one'],['Depth spread (mm)','depth_range_mm',11,'depth'],['Target error (mm)','frame_error_mm',11,'depth'],['Typed axes','manual_axes',12],null,['GPS source','gps_source',18],['GPS time','gps_time',28],['Photo','photo',60],['Test ID','id',52]],
   'Retakes':[['No.','no',6,'whole'],...place,['Reason','reason',22],...day,['Notes','notes',46],null,...job,...gps,['Spreader','spreader',20],['Spreader No.','marking',14],...when([['Chainage source','chain_source',18]],has('chain_source')),...photo,['Test ID','id',52]],
@@ -43,18 +45,24 @@ function bookSheets(rows,skips){
 // The first page: the job, then the texture for each road, direction and path.
 function bookSummary(rows,skips){
  const tests=rows.filter(r=>r.status!=='Retake'&&Number(r.MTD_mm)>0),one=k=>[...new Set(tests.map(r=>String(r[k]??'').trim()).filter(Boolean))].join(', '),
+  // A test with no road, or no stop, belongs to none of the others.
+  roads=[...new Set(tests.map(r=>r.road||''))],lost=tests.filter(r=>!r.road).length,placed=tests.filter(r=>r.stop_no||r.chain),
   heads=typeof listSettings==='function'?[...new Set(tests.map(r=>jobKey({fields:r})))].map(k=>listSettings().jobs?.[k]||{}):[],head=k=>[...new Set(heads.map(h=>h[k]).filter(Boolean))].join(', '),
-  days=[...new Set(tests.map(r=>String(r.date||'').slice(0,10)).filter(Boolean))].sort().map(d=>d.split('-').reverse().join('/')),stops=new Set(tests.map(r=>[r.road,r.project,r.lot,r.stop_no,r.chain].join('|'))).size;
- const about=[['Customer',head('customer')],['Contract / job no.',head('job')],['Project',one('project')],['Road',one('road')],['Lot',one('lot')],['Date tested',days.length>2?days[0]+' to '+days.at(-1):days.join(', ')],['Tested by',one('tester')],['Existing surface',one('surface')],['Existing stone',one('existing_stone_mm')&&one('existing_stone_mm')+' mm'],['Proposed stone',head('proposed')&&head('proposed')+' mm'],['Sand volume',one('volume_mL')&&one('volume_mL')+' mL'],['Patches tested',tests.length+(stops>1?' at '+stops+' stops':'')]].filter(x=>x[1]);
+  days=[...new Set(tests.map(r=>String(r.date||'').slice(0,10)).filter(Boolean))].sort().map(d=>d.split('-').reverse().join('/')),stops=new Set(placed.map(r=>[r.road,r.project,r.lot,r.stop_no,r.chain].join('|'))).size;
+ const about=[['Customer',head('customer')],['Contract / job no.',head('job')],['Project',one('project')],['Road',one('road')+(lost&&roads.length>1?', and '+lost+(lost===1?' test':' tests')+' with no road name':'')],['Lot',one('lot')],['Date tested',days.length>2?days[0]+' to '+days.at(-1):days.join(', ')],['Tested by',one('tester')],['Existing surface',one('surface')],['Existing stone',one('existing_stone_mm')&&one('existing_stone_mm')+' mm'],['Proposed stone',head('proposed')&&head('proposed')+' mm'],['Sand volume',one('volume_mL')&&one('volume_mL')+' mL'],['File made',new Date().toLocaleString('en-AU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'numeric',minute:'2-digit'})],['Patches tested',tests.length+(stops>1?' at '+stops+' stops':'')]].filter(x=>x[1]);
  const groups=new Map();
  for(const r of tests){const k=[r.road||'No road name',r.lane_name||r.direction||'',r.position||'No position'],id=JSON.stringify(k);if(!groups.has(id))groups.set(id,{k,d:[]});groups.get(id).d.push(+r.MTD_mm)}
  const line=(k,d)=>[...k,d.length,d.reduce((a,b)=>a+b,0)/d.length,Math.min(...d),Math.max(...d)];
  const photos=tests.filter(r=>/^Spreader|^Estimate/.test(r.status)).length,estimates=tests.filter(r=>/^Estimate/.test(r.status)).length,questions=tests.filter(r=>r.check).length,open=skips.filter(s=>s.open),left=skips.length-open.length;
  const notes=[photos&&(photos===tests.length?'All':photos+' of '+tests.length)+' diameters were read from a photo, with the spreader as the scale. They are not yet proven against a ruler.',
   estimates&&estimates+' of them '+(estimates===1?'is an estimate':'are estimates')+', with the range given under Please check.',questions&&questions+' test'+(questions===1?' has':'s have')+' a remark under Please check on the sheet Test results.',left>0&&left+' planned spot'+(left===1?' was':'s were')+' not tested. See the sheet Not tested.',
+  tests.some(r=>/first stop/i.test(r.chain_source))&&'Chainages are measured from the first stop of the run, which is set to 0. They are not the chainages of the road.',
+  tests.some(r=>/^GPS/.test(r.chain_source))&&'Chainages marked GPS under Chainage source were worked out from the GPS distance between stops, to the nearest 10 m. On a bend they can be a little short.',
   tests.some(r=>r.lane_name&&r.lane_name!==r.direction)&&'The road bends. This table goes by the direction each lane had at the start; the sheet Test results has the direction at each stop.',
+  tests.some(r=>r.allowance_from)&&'Allowances are the surface texture allowance for the binder rate, from '+[...new Set(tests.map(r=>r.allowance_from).filter(Boolean))].join(' and from ')+'.',
+  ...[1,2,3].map(n=>tests.some(r=>String(r.allowance_Lm2??'').includes('Note '+n))&&'Note '+n+': '+guideNotes[n]),
   'Texture depth = 4,000 × volume (mL) ÷ (π × mean diameter²).'].filter(Boolean);
- return {about,open,notes,lines:[...groups.values()].map(g=>line(g.k,g.d)),total:tests.length?line(['All tests','',''],tests.map(r=>+r.MTD_mm)):null}
+ return {about,open,notes,lines:[...groups.values()].map(g=>line(g.k,g.d)),totals:roads.map(road=>line([road||'No road name','All tests',''],tests.filter(r=>(r.road||'')===road).map(r=>+r.MTD_mm)))}
 }
 function bookFor(rows,skips=[]){
  const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main',rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -87,7 +95,7 @@ function bookFor(rows,skips=[]){
   '<printOptions horizontalCentered="1"/><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="'+(wide?'landscape':'portrait')+'" fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>&amp;L&amp;8Sand patch test results&amp;C&amp;8&amp;A&amp;R&amp;8Page &amp;P of &amp;N</oddFooter></headerFooter></worksheet>';
  const defined=[],note={'Test results':'One line for each patch, in the order tested. More columns to the right: site, GPS, spreader, notes and test ID.','Equipment':'The spreader used, with its sizes on that day. The test numbers are those on the sheet Test results.','Capture checks':'How each photo was measured, and the checks it passed.','Retakes':'Photos that gave no reading. They are not in the results.','Not tested':'Planned spots with no test, and why.'};
  {
-  const {about,open,notes,lines,total}=bookSummary(rows,skips),W=[26,14,24,10,14,14,14],data=[],merges=[];let n=2;
+  const {about,open,notes,lines,totals}=bookSummary(rows,skips),W=[26,14,24,10,14,14,14],data=[],merges=[];let n=2;
   const add=(height,cells)=>{data.push(row(n,height,cells));n++},span=(from,to)=>merges.push(col(from)+n+':'+col(to)+n),fill=(from,to,s)=>Array.from({length:to-from+1},(_,i)=>cell(col(from+i)+n,'',s)).join('');
   span(0,6);add(30,cell('A'+n,'Sand patch test results',style(1,0,0,'General','left',0)));
   span(0,6);add(18,cell('A'+n,'Pavement surface texture depth',style(4,0,0,'General','left',0)));n++;
@@ -97,7 +105,7 @@ function bookFor(rows,skips=[]){
   n++;add(22,cell('A'+n,'Texture depth by position',style(5,0,0,'General','left',0)));
   const top=n;add(32,['Road','Direction','Position','Patches','Mean (mm)','Lowest (mm)','Highest (mm)'].map((x,i)=>cell(col(i)+n,x,style(2,2,1,'General',i>2?'center':'left'))).join(''));
   const out=(v,font,bg)=>add(20,v.map((x,i)=>cell(col(i)+n,x,style(font,bg,1,i>3?bookNumber.depth:i===3?bookNumber.whole:'General',i>2?'center':'left'),i>2)).join(''));
-  lines.forEach((v,i)=>out(v,0,i%2?3:0));if(total)out(total,3,5);
+  lines.forEach((v,i)=>out(v,0,i%2?3:0));totals.forEach(t=>out(t,3,5));
   n++;for(const t of notes){span(0,6);add(14*Math.ceil(t.length/115)+4,cell('A'+n,t,style(4)))}
   files['xl/worksheets/sheet1.xml']=page({cols:W,data:data.join(''),merges,colour:'FFFF823D'});
   defined.push(['_xlnm.Print_Area',0,"'Summary'!$A$1:$G$"+(n-1)]);
@@ -125,7 +133,10 @@ let workbook=null;
 function syncExcel(){
  const live=records.filter(r=>!r.m.sample);
  // Rendering the entire register on every shot blocks the next shutter.
- workbook=live.length?()=>{const lanes=laneColumn(live),checks=checkColumn(live);return bookFor(live.map(r=>({...dataRow(r),lane_check:lanes.get(r.id)||'',check:checks.get(r.id)||''})),typeof routeSkips==='function'?routeSkips():[])}:null;
+ workbook=live.length?(rows=live)=>{
+  const lanes=laneColumn(live),checks=checkColumn(rows,live);
+  return bookFor(rows.map(r=>bookRow(r,{lane_check:lanes.get(r.id)||'',check:checks.get(r.id)||''})),typeof routeSkips!=='function'?[]:rows===live?routeSkips():listSkips(rows))
+ }:null;
  if(typeof routeRefresh==='function')routeRefresh();
  if($('zipLog')&&$('zipHome'))$('zipLog').disabled=$('zipHome').disabled=!live.length;
  $('xlsx').disabled=$('excelHome').disabled=!workbook;$('listLog').disabled=$('listHome').disabled=!live.some(r=>values(r.m).depth);
@@ -133,4 +144,16 @@ function syncExcel(){
  if(live.length)protectStorage();fieldStatus();
 }
 async function refreshBook(){records=(await allRows()).sort((a,b)=>b.time-a.time);syncExcel()}
-for(const id of ['xlsx','excelHome'])on(id,()=>{if(workbook)try{offerFile(workbook(),'.xlsx','Excel ready','All saved tests on this phone.')}catch{toast('Excel unavailable. Save a device backup.')}});
+// One road at a time, unless there is only one. The road worked on last is first.
+async function excelPick(){
+ if(!workbook)return;
+ // Read the storage again, so no saved test can be missing from the file.
+ try{await refreshBook()}catch(e){console.error(e)}
+ if(!workbook)return;
+ const groups=jobGroups(records),make=rows=>{try{offerFile(workbook(rows),(rows?'-'+(jobSlug(rows[0].fields.road)||'No_road'):'')+'.xlsx','Excel ready',(rows?jobLabel(rows[0]):'All saved tests on this phone')+'. '+(rows||records.filter(r=>!r.m.sample)).length+' tests.')}catch(e){console.error(e);toast('Excel unavailable. Save a device backup.')}};
+ if(groups.length<2)return make();
+ const name=r=>[r.fields.road||'No road name',r.fields.project,r.fields.lot&&'Lot '+r.fields.lot].filter(Boolean).join(' · ');
+ modal('Download Excel','<p>Which road?</p><div class="runBox">'+groups.map((g,i)=>'<button class="btn full'+(i?'':' primary')+'" data-book="'+i+'">'+esc(name(g[0]))+' ('+g.length+')</button>').join('')+'<button class="btn full" data-book="all">All roads in one file</button></div>');
+ $('body').querySelectorAll('[data-book]').forEach(b=>b.onclick=()=>make(groups[b.dataset.book]))
+}
+for(const id of ['xlsx','excelHome'])on(id,excelPick);

@@ -81,7 +81,13 @@ function guideRange(state,r,g){
  const e=sandEstimate(state);if(!e||!values(state).depth)return {};
  const ends=[e.most,e.least].map(d=>textureAllowance(g.guide,r.fields.stone,g.proposed,4*state.vol*1000/(Math.PI*d*d)).text);
  if(!ends[0]||!ends[1])return {};
- return {about:true,range:ends[0]===ends[1]?'':'An estimate, because the size is one. It could be '+ends[0]+' to '+ends[1]+'.'}
+ return {about:true,ends,range:ends[0]===ends[1]?'':'An estimate, because the size is one. It could be '+ends[0]+' to '+ends[1]+'.'}
+}
+// For the app's own Excel: a number, two on a shared limit, or the note.
+function allowanceColumns(r){
+ if(r.m.sample||!values(r.m).depth)return {};
+ const g=guideOf(r.fields),a=rowAllowance(r,g),{ends}=guideRange(r.m,r,g);if(!a.text)return {};
+ return {allowance_Lm2:ends&&ends[0]!==ends[1]?ends[0]+' to '+ends[1]:a.value??a.text,allowance_from:guideNames[g.guide]+(g.proposed?', '+g.proposed+' mm proposed':'')}
 }
 const guideLabel=g=>guideNames[g.guide]+(g.proposed?' · '+g.proposed+' mm proposed':'')+(g.texture?' · texture '+g.texture+' mm':'');
 const guideResult=a=>'<span>Allowance, L/m²</span><b>'+(a.text?(a.about?'about ':'')+esc(a.text):'None yet')+'</b><em>Change</em><small>'+esc(guideLabel(a))+'</small>'+([a.why,a.range].filter(Boolean).length?'<p>'+esc([a.why,a.range].filter(Boolean).join(' '))+'</p>':'');

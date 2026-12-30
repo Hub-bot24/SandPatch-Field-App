@@ -18,7 +18,7 @@ const now=()=>{let d=new Date();return new Date(d.getTime()-d.getTimezoneOffset(
 const format=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—', cp=o=>JSON.parse(JSON.stringify(o)), show=p=>[(p[0]-view.x)*view.k+cw/2,(p[1]-view.y)*view.k+ch/2],source=p=>[clamp((p[0]-cw/2)/view.k+view.x,0,img.width),clamp((p[1]-ch/2)/view.k+view.y,0,img.height)];
 // Shown on the retake screen and kept with every photo, so a report from site
 // says which version it came from. Change it with every version put online.
-const APP_VERSION='29 Dec, 3';
+const APP_VERSION='31 Dec, 1';
 const persist=(k,v)=>{try{localStorage.setItem('trial:'+k,v)}catch{}},pref=k=>{try{return localStorage.getItem('trial:'+k)||''}catch{return ''}};
 function newState(name,sample){return {name,sample,vol:50,mm:100,manual:[null,null,null,null],tag:null,scale:null,ready:false,gps:null,position:'',lanes:2,centreLane:false,left:false,right:false,mixed:false,weak:[],axes:[],checked:false,mode:'auto',auto:false}}
 function snapshot(){historyStack.push(cp(m));if(historyStack.length>30)historyStack.shift();dirty=true;m.checked=false}
@@ -356,38 +356,68 @@ function roadView(){
 }
 on('layout',()=>{modal('Road layout','<p>Lanes are numbered left to right facing increasing chainage. Check inner and outer wheel path labels against traffic direction.</p><label>Lane count<select id="lanes">'+[1,2,3,4,5,6].map(n=>'<option>'+n+'</option>').join('')+'</select></label><p id="midRow"><label><input id="midLane" type="checkbox"> The middle lane is a centre lane, such as a turning lane</label></p><p><label><input id="left" type="checkbox"> Left shoulder</label><label><input id="right" type="checkbox"> Right shoulder</label></p><button id="setRoad" class="btn dark">Apply layout</button>');$('lanes').value=m.lanes;$('left').checked=m.left;$('right').checked=m.right;$('midLane').checked=!!m.centreLane;const odd=()=>+$('lanes').value%2===1&&+$('lanes').value>1;$('lanes').onchange=()=>$('midRow').hidden=!odd();$('lanes').onchange();on('setRoad',()=>{m.lanes=+$('lanes').value;m.centreLane=odd()&&$('midLane').checked;m.left=$('left').checked;m.right=$('right').checked;m.position='';dirty=true;m.checked=false;roadView();update();closeM()})});
 // Watch the position while the camera is open, so a good fix is usually ready
-// at the shutter. Opening the camera for the next patch ends the last watch, so
-// a late fix from the next spot is never attached to this one.
+// at the shutter. A photo that is still waiting for its fix keeps its own watch
+// when the next one is taken. It stops after a while, or once the phone drives
+// off, so a fix from the next stop is never attached to it.
 const gpsGood=20,gpsLimit=200;
+const gpsWaits=new Set(),gpsPatience=25,gpsAway=45000;
 let locator=null,locationProblem='';
-function startLocator(){
- locator?.finish();locator=null;
+// While a project is open the phone keeps its position ready, so a photo mostly
+// has one at once. Nothing is kept while driving.
+let warmId=null,warmFix=null;
+const gpsFix=pos=>({lat:pos.coords.latitude,lon:pos.coords.longitude,source:'Device GPS',acc:pos.coords.accuracy,at:new Date(pos.timestamp).toISOString()});
+function gpsWarm(){
+ const on=!document.hidden&&!!navigator.geolocation&&pref('autoGPS')!=='0'&&!!routeActive();
+ if(on===(warmId!==null))return;
+ if(!on){navigator.geolocation.clearWatch(warmId);warmId=null;return}
+ try{
+  warmId=navigator.geolocation.watchPosition(pos=>{
+   if(pos.coords.speed>3)warmFix=null;
+   else if(pos.coords.accuracy<=gpsLimit)warmFix=gpsFix(pos)
+  },()=>{},{enableHighAccuracy:true,maximumAge:0})
+ }catch{}
+}
+// `spot` is the run and stop of the photo. Work at another stop ends the wait.
+function startLocator(spot){
+ if(!locator?.shot)locator?.finish();locator=null;
+ if(spot!==undefined)for(const w of [...gpsWaits])if(w.spot!==spot)w.finish();
  if(!navigator.geolocation)return null;
- const s={best:null,shot:false,done:false,timer:0,watch:null};
+ const s={spot,best:null,shot:false,done:false,timer:0,watch:null};
  s.promise=new Promise(resolve=>s.resolve=resolve);
  s.finish=()=>{
-  if(s.done)return;s.done=true;clearTimeout(s.timer);
+  if(s.done)return;s.done=true;clearInterval(s.timer);gpsWaits.delete(s);
   if(s.watch!==null)navigator.geolocation.clearWatch(s.watch);
   s.resolve(s.best)
  };
  s.take=()=>{
-  s.shot=true;
-  if(s.best?.acc<=gpsGood)s.finish();
-  else if(!s.done)s.timer=setTimeout(()=>s.best?s.finish():s.timer=setTimeout(s.finish,8000),8000);
+  s.shot=true;s.from=Date.now();
+  if(s.best?.acc<=gpsGood&&!s.warm)s.finish();
+  else if(!s.done){
+   // The phone's own camera can stop the page. Only time in which a fix could
+   // have come counts, up to a limit on the clock.
+   let n=0;gpsWaits.add(s);
+   s.timer=setInterval(()=>{if(!document.hidden)n++;if(n>=(s.best?8:gpsPatience)||Date.now()-s.from>gpsAway)s.finish()},1000)
+  }
   return s.promise
  };
  locationProblem='';
+ if(warmFix&&Math.abs(Date.now()-Date.parse(warmFix.at))<15000){s.best=warmFix;s.warm=true}
  try{
   s.watch=navigator.geolocation.watchPosition(pos=>{
    if(s.done)return;
+   // The page can sleep through the limit and wake up at the next stop.
+   if(s.shot&&Date.now()-s.from>gpsAway){s.finish();return}
    const acc=pos.coords.accuracy;
    if(!(acc<=gpsLimit)){locationProblem='rough';return}
    if(Date.now()-pos.timestamp>20000)return;
-   const fix={lat:pos.coords.latitude,lon:pos.coords.longitude,source:'Device GPS',acc,at:new Date(pos.timestamp).toISOString()};
+   if(s.shot&&pos.coords.speed>3){s.finish();return}
+   const fix=gpsFix(pos);
+   // The first answer can be a few seconds old. It only counts if no other comes.
+   if(Date.now()-pos.timestamp>3000){if(!s.best){s.best=fix;s.warm=true}return}
    // While aiming, prefer a recent fix. After the shot, only a better one.
-   if(!s.best||acc<=s.best.acc||!s.shot&&acc<=gpsGood)s.best=fix;
+   if(!s.best||acc<=s.best.acc||(!s.shot||s.warm)&&acc<=gpsGood){s.best=fix;s.warm=false}
    locationProblem='';
-   if(s.shot&&s.best.acc<=gpsGood)s.finish()
+   if(s.shot&&!s.warm&&s.best.acc<=gpsGood)s.finish()
   },e=>{if(e.code===1){locationProblem='denied';s.finish()}},{enableHighAccuracy:true,timeout:20000,maximumAge:0})
  }catch{s.finish()}
  locator=s;return s
@@ -552,7 +582,7 @@ function renderLog(){
  rows=rows.slice(0,logShown);
  // Three-shot tests hold a small preview. Loading every full photo can crash the phone.
  $('rows').innerHTML=rows.map((r,i)=>{let url=r.m.burst?.rows?.[r.m.burst.pick]?.preview||'';if(!url){url=URL.createObjectURL(r.blob);objectURLs.push(url)}
- return '<article class="summary"><img alt="Patch" loading="lazy" decoding="async" src="'+esc(url)+'"><div><b>'+esc(r.fields.road||(r.m.sample?'Example photo':r.id))+'</b><p>'+esc([r.fields.lot,r.m.route?(r.m.route.chain===''?'Stop '+(r.m.route.station+1):'Planned CH'):r.fields.direction,r.m.tool?.name,r.m.tool?.mark?'No. '+r.m.tool.mark:'',r.fields.chain?'CH '+r.fields.chain:'',r.m.route?placeShown(r.m.route):r.m.position,r.fields.stone?'Existing '+stoneText(r.fields.stone):'',(r.fields.date||'').replace('T',' ')].filter(Boolean).join(' · '))+'</p><span class="pill">'+status(r)+'</span></div><strong>'+(depthText(r.m)||'— mm')+'</strong><button class="btn" data-act="open" data-n="'+i+'">Open</button><button class="btn" data-act="print" data-n="'+i+'">Report</button><button class="delete" data-act="del" data-n="'+i+'">Delete</button></article>'}).join('')||'<p class="empty">'+(records.length?'No matching tests.':'Saved field tests will appear here.')+'</p>';
+ return '<article class="summary"><img alt="Patch" loading="lazy" decoding="async" src="'+esc(url)+'"><div><b>'+esc(r.fields.road||(r.m.sample?'Example photo':r.id))+'</b><p>'+esc([r.fields.lot,r.m.route?(r.m.route.chain===''?'Stop '+(r.m.route.station+1):'Planned CH'):r.fields.direction,r.m.tool?.name,r.m.tool?.mark?'No. '+r.m.tool.mark:'',chainFor(r)?'CH '+chainFor(r):'',r.m.route?placeShown(r.m.route):r.m.position,r.fields.stone?'Existing '+stoneText(r.fields.stone):'',(r.fields.date||'').replace('T',' ')].filter(Boolean).join(' · '))+'</p><span class="pill">'+status(r)+'</span></div><strong>'+(depthText(r.m)||'— mm')+'</strong><button class="btn" data-act="open" data-n="'+i+'">Open</button><button class="btn" data-act="print" data-n="'+i+'">Report</button><button class="delete" data-act="del" data-n="'+i+'">Delete</button></article>'}).join('')||'<p class="empty">'+(records.length?'No matching tests.':'Saved field tests will appear here.')+'</p>';
  if(all.length>rows.length){const more=document.createElement('button');more.className='btn full';more.textContent='Show more ('+(all.length-rows.length)+')';more.onclick=()=>{logShown+=60;renderLog()};$('rows').append(more)}
  $('rows').querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{let i=+b.dataset.n,r=rows[i];if(b.dataset.act==='open')replace(()=>acceptFile(r.blob,'saved',r));else if(b.dataset.act==='print'){const url=URL.createObjectURL(r.blob);objectURLs.push(url);report(r,url)}else deleteTest(r)})
 }
@@ -595,7 +625,7 @@ async function openLog(){
 on('register',openLog);$('query').oninput=()=>{clearTimeout(logTimer);logTimer=setTimeout(()=>{logShown=60;renderLog()},180)};
 function dataRow(r){
  let {m,fields:{stone='',...f}}=r,v=values(m);
- return {id:r.id,status:status(r),capture_mode:m.burst?.mode||'Single photo',burst_status:m.burst?compareBurst(m.burst.rows,m.vol).reason:'',max_axis_range_mm:m.burst&&v.depth&&!v.hand?format(Math.max(...(compareBurst(m.burst.rows,m.vol).spread||[])),3):'',depth_range_mm:m.burst&&v.depth&&!v.hand?format(compareBurst(m.burst.rows,m.vol).depthRange,3):'',...f,...(m.route&&typeof laneWay==='function'?{direction:laneWay(m.route),lane_name:m.route.direction,direction_check:laneSure(m.route)?'':'Not sure'}:{}),stop_no:m.route?.chain===''?m.route.station+1:'',chain_source:m.route?(m.route.chain===''?'Numbered stop':'Run plan'):'',position:m.position,existing_stone_mm:stoneSize(stone),existing_surface:stoneSurface(stone),texture_1dp_mm:v.depth?texture1(listReading(r).texture):'',lat:m.gps?.lat,lon:m.gps?.lon,gps_source:m.gps?.source,accuracy_m:m.gps?.acc,gps_time:m.gps?.at,volume_mL:m.vol,...toolColumns(m.tool),...Object.fromEntries(v.ds.map((v,i)=>['D'+(i+1)+'_mm',format(v,3)])),mean_mm:format(v.mean,3),spreader_mean_mm:spreaderMean(m)?format(spreaderMean(m),3):'',spreader_uncorrected_mm:spreaderPlain(m)?format(spreaderPlain(m),3):'',spreader_correction:spreaderPlain(m)&&photoTrim.spreader!==1?'x '+photoTrim.spreader:'',MTD_mm:format(v.depth,3),manual_axes:m.manual.map((x,i)=>x?'D'+(i+1):'').filter(Boolean).join(' '),scale:v.hand?'Manual':m.frame?.valid?(m.frame.spreader?'Spreader in the patch':m.frame.compact?'Two 64 mm targets':'340 mm frame'):'Unverified',frame_error_mm:format(m.frame?.residual,2),source:v.hand?'Manual':v.depth?m.frame?.spreader?'Spreader photo (not proven)':'Photo (experimental)':'Withheld',reason:v.hand?'':v.gate,lighting_mode:m.mode,photo:m.name}
+ return {id:r.id,status:status(r),capture_mode:m.burst?.mode||'Single photo',burst_status:m.burst?compareBurst(m.burst.rows,m.vol).reason:'',max_axis_range_mm:m.burst&&v.depth&&!v.hand?format(Math.max(...(compareBurst(m.burst.rows,m.vol).spread||[])),3):'',depth_range_mm:m.burst&&v.depth&&!v.hand?format(compareBurst(m.burst.rows,m.vol).depthRange,3):'',...f,...(m.route&&typeof laneWay==='function'?{direction:laneWay(m.route),lane_name:m.route.direction,direction_check:laneSure(m.route)?'':'Not sure'}:{}),stop_no:m.route?.chain===''?m.route.station+1:'',...(m.route?.chain===''&&typeof chainShown==='function'?{chain:chainShown(m.route)}:{}),chain_source:m.route?(m.route.chain===''?typeof chainSource==='function'?chainSource(m.route):'Numbered stop':'Run plan'):'',position:m.position,existing_stone_mm:stoneSize(stone),existing_surface:stoneSurface(stone),texture_1dp_mm:v.depth?texture1(listReading(r).texture):'',lat:m.gps?.lat,lon:m.gps?.lon,gps_source:m.gps?.source,accuracy_m:m.gps?.acc,gps_time:m.gps?.at,volume_mL:m.vol,...toolColumns(m.tool),...Object.fromEntries(v.ds.map((v,i)=>['D'+(i+1)+'_mm',format(v,3)])),mean_mm:format(v.mean,3),spreader_mean_mm:spreaderMean(m)?format(spreaderMean(m),3):'',spreader_uncorrected_mm:spreaderPlain(m)?format(spreaderPlain(m),3):'',spreader_correction:spreaderPlain(m)&&photoTrim.spreader!==1?'x '+photoTrim.spreader:'',MTD_mm:format(v.depth,3),manual_axes:m.manual.map((x,i)=>x?'D'+(i+1):'').filter(Boolean).join(' '),scale:v.hand?'Manual':m.frame?.valid?(m.frame.spreader?'Spreader in the patch':m.frame.compact?'Two 64 mm targets':'340 mm frame'):'Unverified',frame_error_mm:format(m.frame?.residual,2),source:v.hand?'Manual':v.depth?m.frame?.spreader?'Spreader photo (not proven)':'Photo (experimental)':'Withheld',reason:v.hand?'':v.gate,lighting_mode:m.mode,photo:m.name}
 }
 on('csv',()=>{
  const rows=filtered().filter(r=>!r.m.sample&&values(r.m).depth),checks=checkColumn(rows),arr=rows.map(r=>({...dataRow(r),please_check:checks.get(r.id)||''}));if(!arr.length)return;
@@ -605,8 +635,7 @@ on('csv',()=>{
 });
 async function report(r,url){
  let d=dataRow(r),f=r.fields;
- $('print').innerHTML='<h1>SandPatch Field · '+esc(d.status)+'</h1><h2>'+esc(f.road||d.id)+' · '+(sandEstimate(r.m)?'about ':'')+d.MTD_mm+' mm</h2>'+(sandWords(r.m)?'<p><b>'+sandWords(r.m)+'</b></p>':'')+'<p>'+esc([d.id,f.date,f.project,f.lot,f.tester].filter(Boolean).join(' · '))+'</p><p>'+(d.stop_no?'Stop '+d.stop_no:'Chainage (m) '+esc(f.chain||'—'))+' · '+esc(d.position||'Position unknown')+(d.chain_source==='Run plan'?' · Planned chainage':'')+' · Offset (m) '+esc(f.offset||'—')+' · '+esc(f.direction)+'</p><p>'+esc([d.lat,d.lon,d.gps_source,d.accuracy_m?'±'+d.accuracy_m+' m':'',f.stone?'Existing '+stoneText(f.stone):'',f.surface,f.lighting].filter(Boolean).join(' · '))+'</p><img id="proof" src="'+url+'"><p>D1–D4 (mm) '+[d.D1_mm,d.D2_mm,d.D3_mm,d.D4_mm].join(' / ')+' · Mean '+d.mean_mm+' mm</p><p>'+esc(d.capture_mode)+' · '+esc(d.burst_status||'No burst check')+'</p><p>Volume '+d.volume_mL+' mL · Scale '+esc(d.scale)+' · Manual axes '+esc(d.manual_axes||'None')+'</p><p>'+esc(toolText(r.m.tool))+'<br>'+esc(dimsText(r.m.tool))+'</p><p>'+esc(f.notes)+'</p><p>Experimental measurement. Verify independently before formal QA use.</p>';
+ $('print').innerHTML='<h1>SandPatch Field · '+esc(d.status)+'</h1><h2>'+esc(f.road||d.id)+' · '+(sandEstimate(r.m)?'about ':'')+d.MTD_mm+' mm</h2>'+(sandWords(r.m)?'<p><b>'+sandWords(r.m)+'</b></p>':'')+'<p>'+esc([d.id,f.date,f.project,f.lot,f.tester].filter(Boolean).join(' · '))+'</p><p>'+(d.stop_no?'Stop '+d.stop_no+(d.chain?' · CH '+d.chain+' m':''):'Chainage (m) '+esc(d.chain||'—'))+' · '+esc(d.position||'Position unknown')+(d.chain_source==='Run plan'?' · Planned chainage':'')+' · Offset (m) '+esc(f.offset||'—')+' · '+esc(f.direction)+'</p><p>'+esc([d.lat,d.lon,d.gps_source,d.accuracy_m?'±'+d.accuracy_m+' m':'',f.stone?'Existing '+stoneText(f.stone):'',f.surface,f.lighting].filter(Boolean).join(' · '))+'</p><img id="proof" src="'+url+'"><p>D1–D4 (mm) '+[d.D1_mm,d.D2_mm,d.D3_mm,d.D4_mm].join(' / ')+' · Mean '+d.mean_mm+' mm</p><p>'+esc(d.capture_mode)+' · '+esc(d.burst_status||'No burst check')+'</p><p>Volume '+d.volume_mL+' mL · Scale '+esc(d.scale)+' · Manual axes '+esc(d.manual_axes||'None')+'</p><p>'+esc(toolText(r.m.tool))+'<br>'+esc(dimsText(r.m.tool))+'</p><p>'+esc(f.notes)+'</p><p>Experimental measurement. Verify independently before formal QA use.</p>';
  await $('proof').decode();window.print()
 }
-
-
+document.addEventListener('visibilitychange',()=>gpsWarm());
