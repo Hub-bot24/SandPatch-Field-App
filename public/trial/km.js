@@ -14,7 +14,7 @@ function kmFixes(id,rows){
  const stops=new Map(),out=new Map();
  for(const r of rows){
   const s=r.m.route,g=r.m.gps;
-  if(s?.id!==id||r.m.sample||g?.shared||!Number.isFinite(g?.lat)||!Number.isFinite(g?.lon)||!(g.acc>0&&g.acc<=30))continue;
+  if(!s||s.id!==id||r.m.sample||g?.shared||!Number.isFinite(g?.lat)||!Number.isFinite(g?.lon)||!(g.acc>0&&g.acc<=30))continue;
   if(!stops.has(s.station))stops.set(s.station,[]);
   stops.get(s.station).push({lat:g.lat,lon:g.lon,acc:g.acc,date:String(r.fields.date||''),time:r.time})
  }

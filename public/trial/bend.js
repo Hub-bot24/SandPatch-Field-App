@@ -22,7 +22,7 @@ const middle=(a,b)=>a+turnOf(b,a)/2;
 function bendStops(id,rows){
  const stops=new Map();let start='';
  for(const r of rows){
-  const s=r.m.route;if(s?.id!==id||r.m.sample)continue;
+  const s=r.m.route;if(!s||s.id!==id||r.m.sample)continue;
   start||=s.side==='B'?bendBack(s.direction):s.direction;
   if(!stops.has(s.station))stops.set(s.station,{station:s.station,along:s.chain===''||s.chain==null?s.station:+s.chain,spots:new Map()});
   const g=bendFix(r);if(g)stops.get(s.station).spots.set(s.key.slice(s.key.indexOf('-')),g)
@@ -66,7 +66,7 @@ function bendStops(id,rows){
 }
 let bendSeen={rows:null,runs:new Map()};
 function bendAt(slot){
- if(!slot||typeof records==='undefined')return null;
+ if(!slot?.id||typeof records==='undefined')return null;
  if(bendSeen.rows!==records)bendSeen={rows:records,runs:new Map()};
  if(!bendSeen.runs.has(slot.id))bendSeen.runs.set(slot.id,bendStops(slot.id,records));
  const run=bendSeen.runs.get(slot.id),own=run.get(slot.station);
