@@ -3,7 +3,7 @@ const outcome=$('outcome');
 function displayOutcome(kind,title,message,action,fn){
  $('outRuler').textContent='Add my 4 ruler readings';
  $('outMap').hidden=$('outOdd').hidden=$('outRuler').hidden=$('outTurn').hidden=$('outStep').hidden=$('outLayout').hidden=$('outMore').hidden=$('outCircle').hidden=true;
- outcome.className=kind;
+ outcome.className=kind;$('outRoom')?.remove?.();
  $('outTitle').textContent=title;
  $('outMessage').textContent=message;
  $('outGPS').textContent='';$('outGPS').className='';
@@ -12,7 +12,8 @@ function displayOutcome(kind,title,message,action,fn){
  $('outSecondary').onclick=()=>outcome.close();
  $('outSecondary').textContent=kind==='saving'?'':'Review photo';
  $('outSecondary').hidden=$('outPrimary').hidden=kind==='saving';
- if(!outcome.open)outcome.showModal()
+ if(!outcome.open)outcome.showModal();
+ if(kind==='passed'&&typeof roomPaint==='function')roomPaint()
 }
 outcome.oncancel=e=>{if(outcome.className==='saving')e.preventDefault()};
 function gpsLabel(state){

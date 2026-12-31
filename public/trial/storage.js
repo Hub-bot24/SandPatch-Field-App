@@ -48,7 +48,7 @@ async function verifiedPut(row,retry=false){
   }else copy=await storeRow('put',row)
  }else copy=await storeRow('put',row);
  // The list keeps the stored photo, not a second one in memory.
- row.blob=copy.blob;openTime=row.time;savedCaptures.set(seq,row.id)
+ row.blob=copy.blob;photoShare(row);openTime=row.time;savedCaptures.set(seq,row.id)
 }
 function connectionLabel(){
  if(typeof fieldStatus==='function')fieldStatus();
@@ -156,16 +156,33 @@ async function backupRows({items,profiles,plans=[]},photo){
  if(new Set(rows.map(r=>r.id)).size!==rows.length)throw Error();
  return {rows,profiles,plans}
 }
-async function backup(){
- const b=$('backupNow');b.disabled=true;b.textContent='Preparing backup…';
+// Sharing loads a whole file into the phone's memory, so a big backup is made in
+// parts. Each part is a backup of its own and can be restored in any order.
+async function backup(all=null){
+ const b=$('backupNow');if(b){b.disabled=true;b.textContent='Preparing backup…'}
  try{
- const all=await allRows();
- const file=await packBackup(all.filter(r=>!r.m.sample),toolsDB,routeStore.plans);
- const count=all.filter(r=>!r.m.sample).length,at=Date.now();
- offerFile(file,'.spbackup','Backup ready',count+' tests with photos. Send it to yourself or save it to Files, then keep a copy off this phone.',()=>{persist(backupKey,String(at));syncExcel()})
- }catch{if($('backupMsg'))$('backupMsg').textContent='Backup failed. Check available storage and retry.'}
- finally{b.disabled=false;b.textContent='Save backup'}
+ const at=Date.now(),mine=(await allRows()).filter(r=>!r.m.sample).sort(jobSort),since=+pref(backupKey)||0,fresh=mine.filter(r=>r.time>since);
+ if(all===null&&since&&jobParts(mine).length>1){
+  const n=jobParts(mine).length;
+  modal('Save backup','<div class="runBox"><p>'+(mine.length-fresh.length)+' of '+mine.length+' tests are in an earlier backup or Finish day file.</p><button class="btn primary full" id="backupNew"'+(fresh.length?'':' disabled')+'>'+(fresh.length?'Only the '+fresh.length+' new test'+(fresh.length===1?'':'s'):'Nothing new to back up')+'</button><button class="btn full" id="backupAll">Everything again, in '+n+' files</button></div>');
+  on('backupNew',()=>backupStart(false));on('backupAll',()=>backupStart(true));return
+ }
+ const list=all===false?fresh:mine,parts=jobParts(list),many=parts.length>1;
+ const step=async i=>{
+  const part=parts[i]||[],file=await packBackup(part,toolsDB,routeStore.plans),name=many?'part'+(i+1)+'of'+parts.length:'';
+  offerFile(file,(many?'-'+name:'')+'.spbackup',many?'Backup, part '+(i+1)+' of '+parts.length:'Backup ready',part.length+' tests with photos. Send it to yourself or save it to Files, then keep a copy off this phone.',()=>{
+   if(i+1===parts.length||!many){persist(backupKey,String(Math.max(at,+pref(backupKey)||0)));syncExcel();return}
+   if($('backupNext'))return;
+   $('fileMsg').insertAdjacentHTML('afterend','<button class="btn primary full" id="backupNext">Next: part '+(i+2)+' of '+parts.length+'</button>');
+   on('backupNext',()=>{$('backupNext').disabled=true;$('backupNext').textContent='Preparing part '+(i+2)+'…';step(i+1).catch(failed)})
+  })
+ };
+ const failed=e=>{console.error('Backup',e);modal('Backup failed','<p>Your tests are still on this phone. Free some storage and try again.</p>')};
+ await step(0)
+ }catch(e){console.error('Backup',e);if($('backupMsg'))$('backupMsg').textContent='Backup failed. Check available storage and retry.';else modal('Backup failed','<p>Your tests are still on this phone. Free some storage and try again.</p>')}
+ finally{if(b){b.disabled=false;b.textContent='Save backup'}}
 }
+function backupStart(all){modal('Save backup','<p role="status">Preparing backup…</p>');backup(all)}
 async function restore(file){
  if(!file)return;
  modal('Check backup','<p>Checking every photo and test before importing…</p>');
@@ -188,7 +205,9 @@ async function restore(file){
  // Each photo is copied out of the backup file before it is stored. Safari
  // keeps the whole file for a piece of one, and the photo no longer opens once
  // the app has been closed. One at a time, so a big backup fits in memory.
- for(const r of fresh){await storeData('add',await photoPack({...r,blob:photoMade(await r.blob.arrayBuffer(),r.blob.type)}));if($('restoreNow2'))$('restoreNow2').textContent='Bringing back test '+ ++back+' of '+fresh.length+'. Keep the app open.'}
+ for(const r of fresh){
+  if(back%5===0&&!await roomSure({blob:{size:8e6}}))throw Error('No room');
+  await storeData('add',await photoPack({...r,blob:photoMade(await r.blob.arrayBuffer(),r.blob.type)}));if($('restoreNow2'))$('restoreNow2').textContent='Bringing back test '+ ++back+' of '+fresh.length+'. Keep the app open.'}
  if(newRuns.length)routeWrite({...routeStore,plans:[...routeStore.plans,...newRuns]});
  await refreshBook();
  if(!fresh.every(r=>records.some(t=>t.id===r.id&&t.blob.size===r.blob.size)))throw Error();
@@ -232,16 +251,17 @@ function fieldStatus(){
  if(keptDraft)items.push(['draft',keptDrafts.length+' unsaved test'+(keptDrafts.length===1?'':'s'),'warn']);
  if(arrivedPhotos.length)items.push(['arrived',arrivedPhotos.length+(arrivedPhotos.length===1?' photo':' photos')+' not measured','warn']);
  const lost=placeLeft().length;if(lost)items.push(['place',lost+(lost===1?' test needs':' tests need')+' a position','warn']);
+ const room=roomLeft();if(room!==null)items.push(['room',roomText(room),'warn']);
  if(photoPrivate)items.push(['private','Private tab: tests are lost when closed','warn']);
  else if(isApple()&&!isPhoneApp())items.push(['install','Add to Home Screen first','warn']);
  items.push(['offline',offlineReady?'Works with no signal':'Not ready for no signal',offlineReady?'good':'warn']);
  dayPaint();
  box.innerHTML=items.map(([k,text,kind])=>'<button data-state="'+k+'" class="'+kind+'">'+esc(text)+'</button>').join('');
- box.querySelectorAll('button').forEach(b=>b.onclick=({install:installHelp,draft:draftOffer,place:placeSort,arrived:arrivedOffer,private:privateHelp,kept:()=>{toast('Trying again…');keptRetry()}})[b.dataset.state]||storageMenu)
+ box.querySelectorAll('button').forEach(b=>b.onclick=({install:installHelp,draft:draftOffer,place:placeSort,arrived:arrivedOffer,private:privateHelp,room:roomHelp,kept:()=>{toast('Trying again…');keptRetry()}})[b.dataset.state]||storageMenu)
 }
 function storageMenu(){
  modal('Device & backups','<h3>Offline access</h3><p id="offlineStatus"></p><button id="prepareOffline" class="btn full">'+(offlineReady?'Recheck offline files':'Prepare for offline use')+'</button><h3>Protect your records</h3><p>Tests, photos, road runs and profiles stay in this browser. Clearing site data or losing this device can remove them. Finish day on the start screen saves your form, the photos and a backup in one file.</p><div class="actions"><button class="btn dark" id="backupNow">Save backup</button><button class="btn" id="restoreNow">Restore backup</button></div><p id="backupMsg" role="status">Restore takes a backup or a Finish day ZIP, straight from where you saved it. Only restore your own files.</p><p class="toolNote">Excel includes every saved test. Download a fresh copy after changes. Use Export job for Excel and photos together. Keep a separate backup to restore the app.</p>');
- on('prepareOffline',prepareOffline);on('backupNow',backup);on('restoreNow',()=>$('restoreFile').click());checkOffline()
+ on('prepareOffline',prepareOffline);on('backupNow',()=>backup());on('restoreNow',()=>$('restoreFile').click());checkOffline()
 }
 $('restoreFile').onchange=()=>{const f=$('restoreFile').files[0];$('restoreFile').value='';restore(f)};
 on('backups',storageMenu);on('storage',storageMenu);on('how',openFrame);
@@ -257,4 +277,4 @@ const draftHeld=draftHold();draftChain=draftHeld;draftHeld.catch(()=>{});
 window.addEventListener('pagehide',draftSave);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)draftSave()});
 
-storeData('getAll').then(rows=>{records=rows.sort((a,b)=>b.time-a.time);stationUpdate();syncExcel();return keptRecover().catch(()=>{}).then(draftRecover).then(arrivedRecover).then(photoProbe).then(dayRemind)}).catch(storageFailure);
+storeData('getAll').then(rows=>{records=rows.sort((a,b)=>b.time-a.time);stationUpdate();syncExcel();return keptRecover().catch(()=>{}).then(draftRecover).then(arrivedRecover).then(photoProbe).then(dayRemind).then(()=>setTimeout(roomFill,4000))}).catch(storageFailure);

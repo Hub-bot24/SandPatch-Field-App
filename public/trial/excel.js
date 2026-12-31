@@ -86,7 +86,8 @@ function bookFor(rows,skips=[]){
  // Styles are made as they are asked for: font, fill, border, number format, side.
  const fonts=['<sz val="10"/><color rgb="FF1F2A33"/>','<b/><sz val="18"/><color rgb="FF142D42"/>','<b/><sz val="10"/><color rgb="FFFFFFFF"/>','<b/><sz val="10"/><color rgb="FF1F2A33"/>','<sz val="10"/><color rgb="FF5B6B78"/>','<b/><sz val="12"/><color rgb="FF142D42"/>','<b/><sz val="10"/><color rgb="FFC00000"/>'],
   fills=['','','FF142D42','FFF4F7FA','FFFFF2CC','FFE3EAF0'],formats=[...new Set(Object.values(bookNumber))].filter(f=>f!=='General'),xfs=[],
-  style=(font=0,fill=0,border=0,format='General',side='left',wrap=1)=>{const x='<xf numFmtId="'+(format==='General'?0:164+formats.indexOf(format))+'" fontId="'+font+'" fillId="'+fill+'" borderId="'+border+'" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="'+side+'" vertical="center"'+(side==='left'&&wrap?' indent="1"':'')+(wrap?' wrapText="1"':'')+'/></xf>',at=xfs.indexOf(x);return at<0?xfs.push(x)-1:at};
+  styled=new Map(),style=(font=0,fill=0,border=0,format='General',side='left',wrap=1)=>{const key=font+'|'+fill+'|'+border+'|'+format+'|'+side+'|'+wrap;if(!styled.has(key))styled.set(key,styleNew(font,fill,border,format,side,wrap));return styled.get(key)},
+  styleNew=(font,fill,border,format,side,wrap)=>{const x='<xf numFmtId="'+(format==='General'?0:164+formats.indexOf(format))+'" fontId="'+font+'" fillId="'+fill+'" borderId="'+border+'" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="'+side+'" vertical="center"'+(side==='left'&&wrap?' indent="1"':'')+(wrap?' wrapText="1"':'')+'/></xf>',at=xfs.indexOf(x);return at<0?xfs.push(x)-1:at};
  style(0,0,0,'General','general',0);
  const excelDay=v=>{const t=Date.parse(String(v).slice(0,16)+(String(v).length>10?':00Z':'T00:00:00Z'));return Number.isFinite(t)?t/864e5+25569:null};
  const cell=(ref,x,s,numeric)=>'<c r="'+ref+'" s="'+s+'"'+(x==null||x===''||x==='—'?'/>':numeric?'><v>'+Number(x)+'</v></c>':' t="inlineStr"><is><t xml:space="preserve">'+xml(x)+'</t></is></c>');
@@ -112,12 +113,12 @@ function bookFor(rows,skips=[]){
   if(lines.length>25)defined.push(['_xlnm.Print_Titles',0,"'Summary'!$"+top+':$'+top])
  }
  Object.entries(sheets).forEach(([name,full],index)=>{
-  const bar=full.indexOf(null),schema=full.filter(Boolean),print=bar<0?schema.length:bar,content=shown(name),end=col(schema.length-1),at=index+1;
+  const bar=full.indexOf(null),schema=full.filter(Boolean),letters=schema.map((_,j)=>col(j)),print=bar<0?schema.length:bar,content=shown(name),end=col(schema.length-1),at=index+1;
   const height=r=>Math.min(400,Math.max(20,...schema.map(c=>13*Math.ceil(String(c[3]?'':r[c[1]]??'').length/(c[2]*.95))+7)));
   const body=content.map((r,i)=>row(i+5,height(r),schema.map((c,j)=>{
    const [,key,,kind]=c,date=kind==='date'||kind==='time',x=date?excelDay(r[key]):r[key]==='—'?'':r[key],number=!!kind&&x!=null&&x!==''&&Number.isFinite(Number(x)),value=date&&x==null?r[key]:kind==='date'?Math.floor(x):kind==='time'&&x!=null?x-Math.floor(x):x;
    const flag=key==='check'&&x||key==='status'&&/^Estimate/.test(x);
-   return cell(col(j)+(i+5),value,style(key==='MTD_mm'?3:0,flag?4:i%2?3:0,1,number?bookNumber[kind]:'General',kind||/^(direction|lane_name)/.test(key)?'center':'left'),number)
+   return cell(letters[j]+(i+5),value,style(key==='MTD_mm'?3:0,flag?4:i%2?3:0,1,number?bookNumber[kind]:'General',kind||/^(direction|lane_name)/.test(key)?'center':'left'),number)
   }).join(''))).join('');
   files['xl/worksheets/sheet'+(at+1)+'.xml']=page({wide:true,colour:'FF142D42',cols:schema.map(c=>c[2]),panes:'<pane xSplit="1" ySplit="4" topLeftCell="B5" activePane="bottomRight" state="frozen"/>',filter:content.length?'A4:'+end+(content.length+4):'',
    data:row(2,28,cell('A2',name,style(1,0,0,'General','left',0)))+row(3,18,cell('A3',note[name],style(4,0,0,'General','left',0)))+row(4,34,schema.map((c,j)=>cell(col(j)+4,c[0],style(2,2,1,'General',c[3]||c[1]==='direction'?'center':'left'))).join(''))+body});

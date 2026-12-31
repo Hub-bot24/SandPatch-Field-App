@@ -44,13 +44,18 @@ function oddWidth(d){
  const scatter=Math.sqrt((4*oddUsual**2+logs.reduce((a,b)=>a+(b-mean)**2,0))/(3+n));
  return Math.max(oddRatio,Math.exp(oddTimes*scatter*Math.sqrt(1+1/n)))
 }
+// Working out a depth takes far longer than anything else here, and one Excel
+// file asks for each many times. A saved test is replaced when it is changed.
+const oddSizes=new WeakMap();
+function oddSize(r){if(!oddSizes.has(r)){const {depth,mean}=values(r.m);oddSizes.set(r,{depth,mean})}return oddSizes.get(r)}
+const oddDepth=r=>oddSize(r).depth;
 function oddNeighbours(row,rows){
  const here=oddPlace(row);if(!here)return null;
  const peers=[];
  for(const r of rows){
   if(r.id===row.id||r.m.sample)continue;
   const p=oddPlace(r);if(p?.key!==here.key)continue;
-  const depth=values(r.m).depth,far=Math.abs(p.at-here.at);
+  const depth=oddDepth(r),far=Math.abs(p.at-here.at);
   if(depth&&far<=(here.quick?oddStops:oddReach))peers.push({depth,far,time:r.time})
  }
  peers.sort((a,b)=>a.far-b.far||b.time-a.time);
@@ -65,7 +70,7 @@ function oddNeighbours(row,rows){
 }
 // Away from its neighbours: 1 deeper, -1 shallower, 0 not.
 function oddSide(row,rows){
- const depth=values(row.m).depth,g=depth&&oddNeighbours(row,rows);
+ const depth=oddDepth(row),g=depth&&oddNeighbours(row,rows);
  if(!g||!oddLimit(depth,g.middle,g.ratio))return 0;
  // Inside the neighbours' own range, or close to one at the last stop, the
  // surface has changed and the reading is no surprise.
@@ -92,10 +97,10 @@ function oddReading(row,rows){
 // the last one. Tests known to be apart on the ground are never compared.
 const oddRings=r=>(r.m.burst?.rows||[]).filter(x=>x.ds&&x.ring?.length).map(x=>x.ring);
 function oddTwin(row,rows){
- const mine=oddRings(row),mean=values(row.m).mean;if(!mine.length||!mean)return null;
+ const mine=oddRings(row),mean=oddSize(row).mean;if(!mine.length||!mean)return null;
  return rows.find(r=>{
   if(r.id===row.id||r.m.sample||r.time>=row.time||row.time-r.time>432e5)return false;
-  const was=values(r.m).mean,a=row.m.gps?.shared?null:row.m.gps,b=r.m.gps?.shared?null:r.m.gps;if(!was||Math.abs(was/mean-1)>.015)return false;
+  const was=oddSize(r).mean,a=row.m.gps?.shared?null:row.m.gps,b=r.m.gps?.shared?null:r.m.gps;if(!was||Math.abs(was/mean-1)>.015)return false;
   if(a?.acc&&b?.acc&&groundGap(a,b)>a.acc+b.acc+20)return false;
   return oddRings(r).some(x=>mine.some(y=>x.length===y.length&&ringGap(x,y)<oddSame))
  })||null
@@ -109,15 +114,59 @@ function sandNotes(row){
   v.depth<.3?'Under 0.3 mm, smoother than this test is meant for. Judge the texture by eye.':v.depth<.5?'Very smooth, so judge the texture by eye as well.':'',
   v.mean<170&&row.m.vol<=50?'Under 170 mm across, so '+row.m.vol+' mL is little sand here and the depth is less certain.':''].filter(Boolean)
 }
+// The tests that can matter to one test, so that a road with thousands of patches
+// is not gone through from end to end for each of them. The checks themselves
+// decide as before: `near` holds every test within reach along the road, `today`
+// every one within half a day on that road, `stops` all that routeFar looks at.
+function oddCloseBy(real){
+ const add=(map,key,i)=>map.has(key)?map.get(key).push(i):map.set(key,[i]),along=new Map(),roads=new Map(),runs=new Map(),planned=new Map(),ground=new Map();
+ const where=r=>{const s=r.m.route,ch=r.fields.chain;return s?.chain===''?[s.id,s.station,oddStops,1]:ch===''||ch==null||!Number.isFinite(+ch)?null:['',+ch,oddReach,oddReach]};
+ const cell=(road,at,n)=>JSON.stringify([road,at[0],n]);
+ real.forEach((r,i)=>{
+  const road=oddClean(r.fields.road),at=where(r),s=r.m.route;add(roads,road,i);
+  if(at)add(along,cell(road,at,Math.floor(at[1]/at[3])),i);
+  if(s)add(runs,JSON.stringify([road,s.id,s.station]),i);
+  if(s&&s.chain!==''){if(!planned.has(road))planned.set(road,new Map());add(planned.get(road),+s.chain,i)}
+  const g=r.m.gps;if(g)add(ground,cell(road,[Math.floor(g.lat/6e-4)],Math.floor(g.lon/6e-4)),i)
+ });
+ const chains=new Map([...planned].map(([road,at])=>[road,[...at.keys()].sort((a,b)=>a-b)]));
+ const beside=(g,road,out)=>{
+  const y=Math.floor(g.lat/6e-4),x=Math.floor(g.lon/6e-4);
+  for(let j=-1;j<2;j++)for(let k=-1;k<2;k++)for(const i of ground.get(cell(road,[y+j],x+k))||[])if(real[i].m.route)out.add(i);
+  return [...out]
+ };
+ // routeFar goes by the four nearest stops with a usable GPS, and by any test
+ // taken within 30 m. So only those tests are handed to it.
+ const reach=(r,road)=>{
+  const s=r.m.route,g=r.m.gps,out=new Set(runs.get(JSON.stringify([road,s.id,s.station]))),all=chains.get(road),at=planned.get(road);if(!g)return [];
+  const usable=i=>{const x=real[i];return x.m.route.id===s.id&&x.m.route.key!==s.key&&x.m.gps?.acc<=100};
+  let hi=0,lo=all.length;while(hi<lo){const mid=hi+lo>>1;if(all[mid]<+s.chain)hi=mid+1;else lo=mid}lo=hi-1;
+  for(let n=0,far=Infinity;lo>=0||hi<all.length;){
+   const down=lo<0?Infinity:s.chain-all[lo],up=hi<all.length?all[hi]-s.chain:Infinity,d=Math.min(down,up);if(d>far)break;
+   const list=at.get(all[down<=up?lo--:hi++]);list.forEach(i=>out.add(i));if(list.some(usable)&&++n===5)far=d
+  }
+  return beside(g,road,out)
+ };
+ for(const list of roads.values())list.sort((a,b)=>real[a].time-real[b].time||a-b);
+ const pick=list=>list.sort((a,b)=>a-b).map(i=>real[i]);
+ return r=>{
+  const road=oddClean(r.fields.road),at=where(r),s=r.m.route,near=[],today=[],all=roads.get(road)||[];
+  if(at){const mid=Math.floor(at[1]/at[3]),n=Math.ceil(at[2]/at[3]);for(let k=mid-n;k<=mid+n;k++)near.push(...(along.get(cell(road,at,k))||[]))}
+  let lo=0,hi=all.length;while(lo<hi){const mid=lo+hi>>1;if(real[all[mid]].time<r.time-432e5)lo=mid+1;else hi=mid}
+  for(;lo<all.length&&real[all[lo]].time<r.time;lo++)today.push(all[lo]);
+  return {near:pick(near),today:pick(today),stops:!s?[]:pick(!r.m.gps?[]:s.chain===''?beside(r.m.gps,road,new Set(runs.get(JSON.stringify([road,s.id,s.station])))):reach(r,road))}
+ }
+}
 // What to check in each test, for the Excel files. The question asked on site is
 // worked out again from the tests before it, then from all of them, which also
 // finds a bad first reading that nothing could be compared with at the time.
 function checkColumn(rows,all=records){
  const real=all.filter(r=>!r.m.sample),out=new Map();
+ const close=oddCloseBy(real);
  for(const r of rows){
-  if(r.m.sample||!values(r.m).depth)continue;
-  const near=real.filter(x=>oddClean(x.fields.road)===oddClean(r.fields.road)),twin=oddTwin(r,near);
-  const text=[oddReading(r,near.filter(x=>x.time<r.time))||oddReading(r,near),twin&&'Looks like the same patch as '+testName(twin)+'.',routeFar(r.m,near)||typedFar(r),placeMissing(r).length&&'Not filled in: '+placeMissing(r).join(', ')+'.',!r.m.gps&&r.m.burst&&pref('autoGPS')!=='0'&&'No GPS on this test.',r.m.gps?.shared&&'The GPS is from another patch at this stop.',...sandNotes(r)].filter(Boolean).join(' ');
+  if(r.m.sample||!oddDepth(r))continue;
+  const {near,today,stops}=close(r),twin=oddTwin(r,today);
+  const text=[oddReading(r,near.filter(x=>x.time<r.time))||oddReading(r,near),twin&&'Looks like the same patch as '+testName(twin)+'.',routeFar(r.m,stops)||typedFar(r),placeMissing(r).length&&'Not filled in: '+placeMissing(r).join(', ')+'.',!r.m.gps&&r.m.burst&&pref('autoGPS')!=='0'&&'No GPS on this test.',r.m.gps?.shared&&'The GPS is from another patch at this stop.',...sandNotes(r)].filter(Boolean).join(' ');
   if(text)out.set(r.id,text)
  }
  return out
