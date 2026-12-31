@@ -25,7 +25,25 @@ async function photoFrom(canvas,quality){
 }
 // A stored test holds its photo as a file (blob) or as bytes (photo).
 const photoSize=r=>r?.blob?.size||r?.photo?.bytes?.byteLength||0;
+// The small preview is the same text up to six times in one test. It is stored
+// once, and held once in memory, or thousands of tests would not fit there.
+function photoThin(r){
+ const pics=[],thin=s=>s?.burst?.rows?{...s,burst:{...s.burst,rows:s.burst.rows.map(x=>{
+  if(typeof x.preview!=='string'||x.preview.length<200)return x;
+  let at=pics.indexOf(x.preview);if(at<0)at=pics.push(x.preview)-1;return {...x,preview:at}})}}:s;
+ if(!r?.m)return r;
+ const out={...r,m:thin(r.m)};if(r.original)out.original=thin(r.original);
+ return pics.length?{...out,pics}:r
+}
+function photoShare(r){
+ const pics=r?.pics||[];if(r)delete r.pics;
+ for(const s of [r?.m,r?.original])for(const x of s?.burst?.rows||[])
+  if(typeof x.preview==='number')x.preview=pics[x.preview]||'';
+  else if(x.preview?.length>=200){const at=pics.indexOf(x.preview);if(at<0)pics.push(x.preview);else x.preview=pics[at]}
+ return r
+}
 function photoOpen(r){
+ photoShare(r);
  if(!r?.photo?.bytes||r.blob)return r;
  const {photo,...rest}=r;rest.blob=new Blob([photo.bytes],{type:photo.type});return rest
 }
@@ -37,13 +55,22 @@ async function photoPack(r,plain=photoPlain){
 // Several ways to write the same record: as a file, as a new file from the
 // bytes, and as bytes. The first that is really there afterwards counts.
 async function photoWrite(record,write){
+ // With no room left, Safari can say "stored" and keep an empty file. So a full
+ // photo waits, and a small one goes in as bytes, which are stored or refused.
+ const room=await roomSure(record);
+ if(!room&&!record.small)throw Object.assign(Error('No room for the full photo'),{name:'QuotaExceededError'});
  let last=null;const bytes=await photoRead(record.blob);
- for(const way of bytes?photoPlain?['bytes']:['file','again','bytes']:['file']){
+ const ways=bytes?photoPlain||!room?['bytes']:['file','again','bytes']:['file'];
+ for(const way of ways){
   try{
    const done=await write(way==='file'?record:way==='again'?{...record,blob:photoMade(bytes,record.blob.type)}:await photoPack(record,true));
-   if(way==='bytes')photoPlain=true;
+   if(way==='bytes'&&room)photoPlain=true;
    return done
-  }catch(e){if(e?.told)throw e;last=e;console.error('Store as '+way,e)}
+  }catch(e){
+   if(e?.told)throw e;last=e;console.error('Store as '+way,e);
+   // Most likely the phone filled up in between.
+   if(!/Constraint|NotFound/.test(e?.name))await roomFree(record.small)
+  }
  }
  throw last
 }
@@ -59,7 +86,7 @@ async function storeSwap(r,mine){
  const tx=await storeTx('tests','readwrite');
  await within(new Promise((ok,bad)=>{
   const tab=tx.objectStore('tests'),get=tab.get(r.id);let changed=false;
-  get.onsuccess=()=>{if(!mine(get.result)){changed=true;tx.abort()}else tab.put(r)};
+  get.onsuccess=()=>{if(!mine(get.result)){changed=true;tx.abort()}else tab.put(photoThin(r))};
   tx.oncomplete=ok;tx.onabort=tx.onerror=()=>bad(changed?Object.assign(Error('Changed'),{told:true}):tx.error)
  }),20000)
 }

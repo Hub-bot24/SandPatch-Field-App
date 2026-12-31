@@ -18,7 +18,7 @@ const now=()=>{let d=new Date();return new Date(d.getTime()-d.getTimezoneOffset(
 const format=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—', cp=o=>JSON.parse(JSON.stringify(o)), show=p=>[(p[0]-view.x)*view.k+cw/2,(p[1]-view.y)*view.k+ch/2],source=p=>[clamp((p[0]-cw/2)/view.k+view.x,0,img.width),clamp((p[1]-ch/2)/view.k+view.y,0,img.height)];
 // Shown on the retake screen and kept with every photo, so a report from site
 // says which version it came from. Change it with every version put online.
-const APP_VERSION='31 Dec, 1';
+const APP_VERSION='31 Dec, 2';
 const persist=(k,v)=>{try{localStorage.setItem('trial:'+k,v)}catch{}},pref=k=>{try{return localStorage.getItem('trial:'+k)||''}catch{return ''}};
 function newState(name,sample){return {name,sample,vol:50,mm:100,manual:[null,null,null,null],tag:null,scale:null,ready:false,gps:null,position:'',lanes:2,centreLane:false,left:false,right:false,mixed:false,weak:[],axes:[],checked:false,mode:'auto',auto:false}}
 function snapshot(){historyStack.push(cp(m));if(historyStack.length>30)historyStack.shift();dirty=true;m.checked=false}
@@ -472,11 +472,21 @@ async function storeTx(store,mode){
   }
  }
 }
+// Everything in one go would pass through Safari's storage process at once, and
+// thousands of tests can bring that down. So they are read some at a time.
+const storeMany=100;
+function storeAll(tab){
+ return new Promise((ok,bad)=>{
+  const out=[],more=from=>{const q=tab.getAll(from,storeMany);q.onerror=()=>bad(q.error);q.onsuccess=()=>{const list=q.result;for(const r of list)out.push(photoOpen(r));list.length<storeMany?ok(out):more(IDBKeyRange.lowerBound(list.at(-1).id,true))}};more(null)
+ })
+}
 async function storeData(action,arg,again=true){
  const tx=await storeTx('tests',action==='getAll'||action==='get'?'readonly':'readwrite');
- try{const out=await within(new Promise((ok,bad)=>{let tab=tx.objectStore('tests'),r=action==='getAll'?tab.getAll():tab[action](arg);
- tx.oncomplete=()=>ok(r.result);tx.onabort=tx.onerror=()=>bad(r.error||tx.error)}),action==='getAll'?60000:20000);
- return action==='getAll'?out.map(photoOpen):action==='get'?photoOpen(out):out
+ try{
+ if(action==='getAll')return await within(new Promise((ok,bad)=>{tx.onabort=tx.onerror=()=>bad(tx.error);storeAll(tx.objectStore('tests')).then(ok,bad)}),60000);
+ const out=await within(new Promise((ok,bad)=>{let tab=tx.objectStore('tests'),r=tab[action](action==='add'||action==='put'?photoThin(arg):arg);
+ tx.oncomplete=()=>ok(r.result);tx.onabort=tx.onerror=()=>bad(r.error||tx.error)}),20000);
+ return action==='get'?photoOpen(out):out
  }catch(e){
   if(!again||!['UnknownError','InvalidStateError','AbortError','TimeoutError'].includes(e?.name))throw e;
   db=null;return storeData(action,arg,false)
@@ -509,8 +519,10 @@ const draftKept='kept';let keptDraft=null,keptDrafts=[];
 async function draftList(){
  const tx=await storeTx('drafts','readonly');
  return new Promise((ok,bad)=>{
-  const tab=tx.objectStore('drafts'),keys=tab.getAllKeys(),rows=tab.getAll();
-  tx.oncomplete=()=>ok(keys.result.map((key,i)=>({key,draft:rows.result[i]})).filter(x=>(x.key==='current'||String(x.key).startsWith(draftKept))&&photoSize(x.draft)));
+  // Only the unsaved tests. The photos kept beside them can be tens of megabytes.
+  const tab=tx.objectStore('drafts'),keys=tab.getAllKeys(),found=[];
+  keys.onsuccess=()=>{for(const key of keys.result)if(key==='current'||String(key).startsWith(draftKept)){const q=tab.get(key);q.onsuccess=()=>found.push({key,draft:q.result})}};
+  tx.oncomplete=()=>ok(found.filter(x=>photoSize(x.draft)));
   tx.onabort=tx.onerror=()=>bad(tx.error)
  })
 }

@@ -33,8 +33,17 @@ async function unzipParts(file){
  return parts
 }
 const listCell=ref=>new RegExp('<c r="'+ref+'"([^>]*?)(?:/>|>([\\s\\S]*?)</c>)');
-// Write one cell and keep its style.
+// A sheet cut into its cells. Filling a form writes a few hundred cells on every
+// page, and a new copy of the whole sheet for each of them does not fit in a
+// phone once a road has hundreds of pages.
+function listCut(xml){
+ const bits=[],at=new Map();let from=0;
+ for(const c of xml.matchAll(/<c r="([A-Z]+\d+)"[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g)){bits.push(xml.slice(from,c.index));if(!at.has(c[1]))at.set(c[1],bits.length);bits.push(c[0]);from=c.index+c[0].length}
+ bits.push(xml.slice(from));return {bits,at}
+}
+// Write one cell and keep its style. `xml` is a sheet, or one that was cut.
 function listSet(xml,ref,value,formula,style){
+ if(typeof xml!=='string'){const i=xml.at.get(ref);xml.bits[i??0]=listSet(i===undefined?'':xml.bits[i],ref,value,formula,style);return xml}
  const hit=xml.match(listCell(ref));
  if(!hit)throw listError('Cell '+ref+' is missing from that form.');
  const s=style??hit[1].match(/ s="(\d+)"/)?.[1],head='<c r="'+ref+'"'+(s==null?'':' s="'+s+'"');
@@ -145,7 +154,7 @@ function listNotes(text){
  }).join('')
 }
 function listPage(form,page,head,skips,flags=[],checks=new Map()){
- let xml=form.xml;const rows=page.rows.map(x=>x[1]),lanes=flags.filter(f=>rows.some(r=>f.ids.has(r.id))),one=a=>[...new Set(a.map(x=>String(x??'').trim()).filter(Boolean))];
+ let xml={bits:[...form.cut.bits],at:form.cut.at};const rows=page.rows.map(x=>x[1]),lanes=flags.filter(f=>rows.some(r=>f.ids.has(r.id))),one=a=>[...new Set(a.map(x=>String(x??'').trim()).filter(Boolean))];
  const put=(ref,v)=>{if(v!==''&&v!=null)xml=listSet(xml,ref,v)};
  const stones=one(rows.map(r=>listStone(r.fields.stone))),number=v=>v!==''&&Number.isFinite(+v)?+v:v;
  const lot=one(rows.map(r=>r.fields.lot)).map(x=>/^lot/i.test(x)?x:'Lot '+x);
@@ -197,7 +206,7 @@ function listPage(form,page,head,skips,flags=[],checks=new Map()){
  for(const s of skips.filter(s=>s.open))notes.unshift(s.reason.replace(/^\w+ not finished/,t=>t.toUpperCase())+'. Next: '+[s.stop_no&&!s.chain?'Stop '+s.stop_no:'CH '+s.chain,s.position].join(' ')+'.');
  skips=skips.filter(s=>!s.open);
  if(skips.length)notes.push('Not tested: '+skips.map(s=>[s.stop_no&&!s.chain?'Stop '+s.stop_no:'CH '+s.chain,s.position].join(' ')+' ('+s.reason+')').join('; '));
- const text=notes.join('\n');
+ const text=notes.join('\n');xml=xml.bits.join('');
  if(text){
   const lines=text.split('\n').reduce((n,t)=>n+Math.ceil(t.length/120),0);
   xml=listSet(xml,'A28',text,null,form.noteStyle).replace(/<is><t [^>]*>[\s\S]*?<\/t><\/is>/g,t=>t.includes(listXML(text))?'<is>'+listNotes(text)+'</is>':t).replace(/<row r="28"[^>]*>/,t=>t.replace(/ (ht|customHeight)="[^"]*"/g,'').replace('>',' ht="'+Math.min(400,Math.max(20,14*lines+6))+'" customHeight="1">'))
@@ -233,7 +242,7 @@ function fillForm(form,rows,head,skips=[],checks=new Map()){
   for(const c of ['H','K','U'])restyle(c+row,c+row,{});
   restyle('AD'+row,'AG'+row,{num:true})
  }
- parts['xl/styles.xml']=styles.replace(set[0],()=>'<cellXfs count="'+(+set[1]+added.length)+'">'+set[2]+added.join('')+'</cellXfs>');form={...form,xml:sheet,noteStyle:+set[1]};
+ parts['xl/styles.xml']=styles.replace(set[0],()=>'<cellXfs count="'+(+set[1]+added.length)+'">'+set[2]+added.join('')+'</cellXfs>');form={...form,xml:sheet,cut:listCut(sheet),noteStyle:+set[1]};const newTypes=[],newRels=[];
  let types=text('[Content_Types].xml'),rels=text('xl/_rels/workbook.xml.rels'),book=text('xl/workbook.xml');
  // These describe the old contents. Excel rebuilds them.
  const drop=name=>{delete parts[name];types=types.replace(new RegExp('<Override [^>]*PartName="/'+name.replace(/\./g,'\\.')+'"[^>]*/>'),'')};
@@ -248,22 +257,23 @@ function fillForm(form,rows,head,skips=[],checks=new Map()){
   const last=i===pages.length-1;
   // A shared page break must not hide untested spots, so list them once at the end.
   let xml=listPage(form,page,head,last?skips:[],flags,checks).replace(/ topLeftCell="[^"]*"(?=[^>]*workbookViewId)/,'');
-  if(!i){tags.push(form.tag.replace(/ name="[^"]*"/,()=>' name="'+listXML(names[0])+'"'));parts[form.path]=xml}
+  if(!i){tags.push(form.tag.replace(/ name="[^"]*"/,()=>' name="'+listXML(names[0])+'"'));parts[form.path]=utf.encode(xml)}
   else{
    const path=folder+'patches'+(i+1)+'.xml',rid='rIdPatches'+(i+1);
-   xml=xml.replace(/ xr:uid="[^"]*"/g,'').replace(/ tabSelected="1"/,'');parts[path]=xml;
+   xml=xml.replace(/ xr:uid="[^"]*"/g,'').replace(/ tabSelected="1"/,'');parts[path]=utf.encode(xml);
    if(sheetRels)parts[relFile(path)]=sheetRels.replace(/ Target="\.\.\/((?:drawings|printerSettings)\/)([^"]+?)(\.\w+)"/g,(t,dir,file,ext)=>{
     const from='xl/'+dir+file+ext,to='xl/'+dir+file+'p'+(i+1)+ext;
     parts[to]=parts[from];if(parts[relFile(from)])parts[relFile(to)]=parts[relFile(from)];
     const kind=types.match(new RegExp('<Override [^>]*PartName="/'+from.replace(/\./g,'\\.')+'"[^>]*/>'));
-    if(kind)types=types.replace('</Types>',()=>kind[0].replace(from,to)+'</Types>');
+    if(kind)newTypes.push(kind[0].replace(from,to));
     return ' Target="../'+dir+file+'p'+(i+1)+ext+'"'
    });
-   types=types.replace('</Types>',()=>'<Override PartName="/'+path+'" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
-   rels=rels.replace('</Relationships>',()=>'<Relationship Id="'+rid+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="'+path.replace(/^xl\//,'')+'"/></Relationships>');
+   newTypes.push('<Override PartName="/'+path+'" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>');
+   newRels.push('<Relationship Id="'+rid+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="'+path.replace(/^xl\//,'')+'"/>');
    tags.push('<sheet name="'+listXML(names[i])+'" sheetId="'+(++sheetId)+'" r:id="'+rid+'"/>')
   }
  });
+ types=types.replace('</Types>',()=>newTypes.join('')+'</Types>');rels=rels.replace('</Relationships>',()=>newRels.join('')+'</Relationships>');
  const old=(book.match(/<sheet [^>]*>/g)||[]).indexOf(form.tag);
  if(area)pages.forEach((_,i)=>areas.push('<definedName name="_xlnm.Print_Area" localSheetId="'+(old+i)+'">\''+listXML(names[i])+"'!"+area+'</definedName>'));
  book=book.replace(form.tag,()=>tags.join(''))
