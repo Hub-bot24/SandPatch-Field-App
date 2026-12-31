@@ -803,7 +803,8 @@ function routeForm(sameProject=false,closed=null){
   });
   $('runHint').textContent='Start on the '+(a?a+' ':'')+(group[0].path==='S'?'shoulder':'left wheel path')+', the outermost spot.';
   $('plannedFields').hidden=p.quick;$('kmBox').hidden=!p.quick;$('kmMore').hidden=$('kmStart').value.trim()==='';
-  $('runPreview').innerHTML=routeMap(group,{slot:group[0]});
+  // A fault in the drawing must never keep a project from starting.
+  try{$('runPreview').innerHTML=routeMap(group,{slot:group[0]})}catch(e){console.error('Drawing',e);$('runPreview').innerHTML=''}
   $('setOut').textContent=setOutText(p,group.length);
   $('runStartBtn').textContent=a?'Start · your lane runs '+headingWords[a].toLowerCase():'Choose the direction to start'
  }
