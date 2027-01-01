@@ -146,7 +146,7 @@ async function autoResult(gpsPromise,attemptID){
  if(gpsPromise&&!m.gps)$('locate').disabled=true;
  displayOutcome('saving','Saving…','Checking the local copy','','');
  busy=true;
- const row={id:attemptID||(state.route?'SP-'+state.route.id+'-'+state.route.key:'SP-'+crypto.randomUUID().toUpperCase()),time:Date.now(),blob,original:cp(original),m:{...cp(state),design:guideOf(guideHere())},fields:Object.fromEntries(fields.map(k=>[k,$(k).value]))};
+ const row={id:attemptID||(state.route?slotId(state.route):'SP-'+crypto.randomUUID().toUpperCase()),time:Date.now(),blob,original:cp(original),m:{...cp(state),design:guideOf(guideHere())},fields:Object.fromEntries(fields.map(k=>[k,$(k).value]))};
  const first=row.id;keptNote(row);let stored=true;const arrived=state.burst?.arrived;
  try{await within(verifiedPut(row,!!attemptID),45000);keptDrop(first,row.id)}
  catch(e){

@@ -29,7 +29,7 @@ const photoSize=r=>r?.blob?.size||r?.photo?.bytes?.byteLength||0;
 // once, and held once in memory, or thousands of tests would not fit there.
 function photoThin(r){
  const pics=[],thin=s=>s?.burst?.rows?{...s,burst:{...s.burst,rows:s.burst.rows.map(x=>{
-  if(typeof x.preview!=='string'||x.preview.length<200)return x;
+  if(typeof x?.preview!=='string'||x.preview.length<200)return x;
   let at=pics.indexOf(x.preview);if(at<0)at=pics.push(x.preview)-1;return {...x,preview:at}})}}:s;
  if(!r?.m)return r;
  const out={...r,m:thin(r.m)};if(r.original)out.original=thin(r.original);
@@ -38,7 +38,8 @@ function photoThin(r){
 function photoShare(r){
  const pics=r?.pics||[];if(r)delete r.pics;
  for(const s of [r?.m,r?.original])for(const x of s?.burst?.rows||[])
-  if(typeof x.preview==='number')x.preview=pics[x.preview]||'';
+  if(!x)continue;
+  else if(typeof x.preview==='number')x.preview=pics[x.preview]||'';
   else if(x.preview?.length>=200){const at=pics.indexOf(x.preview);if(at<0)pics.push(x.preview);else x.preview=pics[at]}
  return r
 }
@@ -63,7 +64,9 @@ function rowSound(r){
   if(!Number.isFinite(m.vol)&&Number.isFinite(m.tool?.vol))m.vol=m.tool.vol;
   if(!Array.isArray(m.weak))m.weak=[];
   if(m.burst&&!Array.isArray(m.burst.rows))delete m.burst;
-  if(m.burst)m.burst.rows=m.burst.rows.filter(thing);
+  if(m.burst){m.burst.rows=m.burst.rows.filter(thing);if(!m.burst.rows.length)delete m.burst;else if(!m.burst.rows[m.burst.pick||0])m.burst.pick=0}
+  // Lines without their ends measure nothing.
+  if(m.ready&&!m.burst&&!m.axes.every(x=>x.length===2&&x.every(q=>Array.isArray(q)&&q.length===2&&q.every(Number.isFinite))))m.ready=false;
   if(!(Number.isInteger(m.lanes)&&m.lanes>0&&m.lanes<7))m.lanes=2;
   const s=m.route;if(s&&!(typeof s.id==='string'&&Number.isInteger(s.station)&&['key','position','direction'].every(k=>typeof s[k]==='string')))delete m.route;
   if(typeof m.position!=='string')m.position=m.route?.position||''
@@ -190,11 +193,18 @@ function keptGPS(row,fix){
  if(!kept.row.m.gps){kept.row.m.gps=fix;keptNote(kept.row,kept.edit)}
  return true
 }
+// Two copies of one photo's test. A test without camera readings has no time of its
+// own photo, so there its own time, or its date and lines, have to be the same.
+function sameShot(a,b){
+ const x=a.m?.burst,y=b.m?.burst;
+ if(x?.capturedAt||y?.capturedAt)return x?.capturedAt===y?.capturedAt&&x.arrived===y.arrived;
+ return a.time===b.time||!!a.fields.date&&a.fields.date===b.fields.date&&JSON.stringify(a.m.axes)===JSON.stringify(b.m.axes)
+}
 // A test opened with its small picture can get its full photo meanwhile, from a
 // backup, from Drive or from the camera. An edit then keeps the stored photo.
-async function fullerPhoto(now,row){
- const a=now?.m?.burst,b=row.m.burst;
- if(!now||now.small||!a?.capturedAt||a.capturedAt!==b?.capturedAt||a.arrived!==b.arrived||photoSize(now)<=photoSize(row))return;
+async function fullerPhoto(now,row,edit=false){
+ const plain=edit&&!now?.m?.burst&&!row.m.burst;
+ if(!now||now.small||!plain&&!sameShot(now,row)||photoSize(now)<=photoSize(row))return;
  const bytes=await photoRead(now.blob);if(!bytes)return;
  row.blob=photoMade(bytes,now.blob.type||'image/jpeg');delete row.small;row.fields={...row.fields,notes:String(row.fields.notes||'').replace(keptWords,'').trim()}
 }
@@ -207,9 +217,9 @@ async function keptStore(row,edit,put=row){
   if(old.time===row.time&&sameSaved(old,put)&&await samePhoto(old.blob,await photoRead(put.blob)).catch(()=>false))return old;
   // The full test takes the place of its own small copy.
   if(old.small&&old.time===row.time)return storeRow('put',put);
-  await fullerPhoto(old,put);
+  await fullerPhoto(old,put,edit);
   // The same test, stored earlier: this is a change to it, or it has since got its GPS.
-  if(edit&&old.time<=row.time||old.m.burst?.capturedAt&&old.m.burst.capturedAt===row.m.burst?.capturedAt)return old.time>row.time?old:storeRow('put',put);
+  if(edit&&old.time<=row.time||old.m.burst?.capturedAt&&sameShot(old,row))return old.time>row.time?old:storeRow('put',put);
   row.id=base+'-R'+n
  }
 }

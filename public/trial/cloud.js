@@ -4,7 +4,7 @@
 // or removes a test. It sends with signal and the app open, readings first, then
 // the photos, and carries on where it stopped. The code that opens the backup is
 // typed in on the phone and is never part of the app's own files.
-const cloudKey='sandpatch.cloud',cloudSetupKey='sandpatch.cloud.setup',cloudCheckKey='sandpatch.cloud.checked',cloudLastKey='sandpatch.cloud.last',cloudPhoneKey='sandpatch.cloud.phone';
+const cloudKey='sandpatch.cloud',cloudSetupKey='sandpatch.cloud.setup',cloudCheckKey='sandpatch.cloud.checked',cloudLastKey='sandpatch.cloud.last';
 const cloudCode=text=>{const [,url,key]=/(https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec)#([a-f0-9]{64})/.exec(String(text||'').replace(/\s+/g,''))||[];return url?{url,key}:null};
 let cloudTo=cloudCode(pref(cloudKey)),cloudDone=new Map(),cloudLoaded=false,cloudRunning=false,cloudTrouble='',cloudWait=5000,cloudNext=0,cloudFails=0,cloudSeen='',cloudFull=0,cloudBack=null;
 
@@ -48,12 +48,14 @@ function cloudPrint(r){
  let a=5381,b=52711;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);a=a*33^c;b=b*31^c}
  return (a>>>0).toString(36)+(b>>>0).toString(36)
 }
+// What the list in Drive says about the place, which can change without the test.
+const cloudPlace=r=>(typeof chainOf==='function'?chainOf(r):'')+'|'+(r.m.route&&typeof laneWay==='function'?laneWay(r.m.route):'');
 const cloudMine=()=>records.filter(r=>!r.m.sample);
 function cloudPending(){
  const tests=[],photos=[];
  for(const r of cloudMine()){
-  const e=cloudDone.get(r.id);
-  if(!e||e.gone||e.print!==cloudPrint(r))tests.push(r);else if(!e.photo)photos.push(r)
+  const e=cloudDone.get(r.id),place=cloudPlace(r);if(e)e.place??=place;
+  if(!e||e.gone||e.place!==place||e.print!==cloudPrint(r))tests.push(r);else if(!e.photo)photos.push(r)
  }
  return {tests,photos,gone:[...cloudDone.values()].filter(e=>e.gone===1)}
 }
@@ -78,9 +80,56 @@ async function cloudTest(id){
  // A test brought back with only its small picture still belongs to the full one.
  if(r.small&&was?.full)({sha,type,size}=was.full);else sha=await cloudHex(await within(blob.arrayBuffer(),15000));
  const text=JSON.stringify({v:1,row,photo:{sha,type,size},version:APP_VERSION});
- return {id,print:cloudPrint(r),sha,file:{name:id+'~'+Date.now()+'.json',text,sha:await cloudHex(utf.encode(text)),line:cloudLine(r)}}
+ return {id,print:cloudPrint(r),place:cloudPlace(r),full:r.small?was?.full:undefined,sha,file:{name:id+'~'+Date.now()+'.json',text,sha:await cloudHex(utf.encode(text)),line:cloudLine(r)}}
+}
+// A phone that was filled from an older backup must not put its older reading over
+// a newer one in Drive. Such a test is marked `ask`, also for after a restart: it
+// only goes once Drive has been looked at, and a newer one comes to this phone.
+let cloudThere=new Map(),cloudFresh=false;
+async function cloudAskFor(ids,fresh=false){
+ if(!ids.length)return;
+ if(!cloudLoaded)await cloudLoad();
+ const list=ids.map(id=>({...cloudDone.get(id),id,ask:1}));for(const e of list)cloudDone.set(e.id,e);if(!fresh)cloudFresh=false;
+ await cloudStore(t=>{for(const e of list)t.put(e)}).catch(e=>console.error('Safety copy list',e))
+}
+const cloudUnsure=r=>{const e=cloudDone.get(r.id);return !e?.gone&&(!e?.print||!!e.ask)};
+async function cloudNewer(list){
+ const ask=list.filter(r=>cloudUnsure(r)&&cloudThere.has(r.id)).slice(0,10);if(!ask.length)return false;
+ const get=async list=>(await cloudAsk('get',{ids:list.map(r=>cloudThere.get(r.id).file)},90000)).files;let files,came=false;
+ // One file that Google does not give must not hold back the other tests. It is
+ // asked for again later; after three times the test goes as it is here.
+ try{files=await get(ask)}catch(e){
+  if(e.cloud!=='failed')throw e;
+  files=[];for(const r of ask)try{files.push((await get([r]))[0])}catch(x){if(x.cloud!=='failed')throw x;files.push(null)}
+ }
+ for(const [k,r] of ask.entries()){
+  // Off the list first: a file that cannot be read must not be asked for for ever.
+  const there=cloudThere.get(r.id);cloudThere.delete(r.id);let s,row,other;
+  if(!files[k]&&(there.tries=(there.tries||0)+1)<3){cloudThere.set(r.id,there);cloudSkip.set(r.id,Date.now());continue}
+  try{
+   s=JSON.parse(cloudText(files[k]));if(s.gone||s.row?.id!==r.id)continue;
+   other=otherShot(r,s.row);if(!other&&!(s.row.time>r.time))continue;
+   row=await cloudSmall(s);if(!row)throw Error('Not a test')
+  }catch(e){console.error('In Drive, not readable',r.id,e);continue}
+  try{
+   if(other){
+    // Another photo with the same ID, from another phone: both stay.
+    if(recordId===r.id||outcome.open||keptRows.has(r.id))throw Error('In use');
+    const mine={...await storeData('get',r.id),id:shotId(r)},had=await storeData('get',mine.id),over=had&&restoreOver(had,mine);
+    await cloudAskFor([mine.id],true);
+    if(!had)await storeRow('add',mine);else if(over)await storeRow('swap',over.row,now=>now?.time===had.time);
+    fileMissed(mine.id);fileMissed(r.id)
+   }else{const over=restoreOver(r,row);if(!over)continue;row=over.row}
+   const copy=await storeRow('swap',row,now=>now?.time===r.time);records=records.map(x=>x.id===r.id?copy:x);came=true;
+   if(other)await refreshBook();
+   await cloudMark(r.id,{print:cloudPrint(copy),sha:s.photo.sha,photo:cloudHeld.has(s.photo.sha.slice(0,32))?1:0,full:copy.small?s.photo:undefined,gone:0,ask:0})
+  }catch(e){console.error('Newer in Drive',r.id,e);cloudThere.set(r.id,there);cloudSkip.set(r.id,Date.now())}
+ }
+ if(came){cloudBackFind();stationUpdate();syncExcel()}
+ return true
 }
 async function cloudSendTests(list){
+ if(await cloudNewer(list))return;
  const batch=[];let size=0;
  for(const r of list){
   let t=null;try{t=await cloudTest(r.id)}catch(e){console.error('Safety copy, test',r.id,e)}
@@ -90,7 +139,7 @@ async function cloudSendTests(list){
  }
  if(!batch.length)return;
  await cloudAsk('tests',{list:batch.map(t=>t.file)});
- for(const t of batch)await cloudMark(t.id,{print:t.print,gone:0,photo:cloudHeld.has(t.sha.slice(0,32))||cloudDone.get(t.id)?.sha===t.sha&&!!cloudDone.get(t.id)?.photo,sha:t.sha})
+ for(const t of batch)await cloudMark(t.id,{print:t.print,place:t.place,full:t.full,gone:0,ask:0,photo:cloudHeld.has(t.sha.slice(0,32))||cloudDone.get(t.id)?.sha===t.sha&&!!cloudDone.get(t.id)?.photo,sha:t.sha})
 }
 const cloudSkip=new Map(),cloudHeld=new Set();
 const cloudSkipped=r=>Date.now()-(cloudSkip.get(r.id)||0)<6e5;
@@ -129,7 +178,7 @@ async function cloudSetup(){
  if(!routeStore.plans.length&&!cloudMine().length)return;
  const form=await formStore().catch(()=>null),text=JSON.stringify({v:1,profiles:toolsDB,plans:routeStore.plans,active:routeStore.active,list:pref(listPref),form:form?{name:form.name,data:cloud64(new Uint8Array(await form.file.arrayBuffer()))}:null}),sha=await cloudHex(utf.encode(text));
  if(pref(cloudSetupKey)===sha)return;
- let phone=pref(cloudPhoneKey);if(!phone){phone=Math.random().toString(36).slice(2,10);persist(cloudPhoneKey,phone)}
+ const phone=phoneMark();
  await cloudAsk('tests',{list:[{name:'setup-'+phone+'~'+Date.now()+'.json',text,sha}]});persist(cloudSetupKey,sha)
 }
 async function cloudList(of){
@@ -147,12 +196,13 @@ const cloudPhotoOf=files=>new Map(files.map(([name,id])=>[/~([a-f0-9]{32})\.\w+$
 // Looks in Drive itself, so "backed up" is what is there and not what was sent.
 async function cloudCheck(){
  const began=Date.now(),tests=cloudNewest(await cloudList('Tests')),photos=cloudPhotoOf(await cloudList('Photos'));
- cloudHeld.clear();for(const k of photos.keys())if(k)cloudHeld.add(k);
+ cloudThere=new Map(tests);cloudHeld.clear();for(const k of photos.keys())if(k)cloudHeld.add(k);
  for(const e of [...cloudDone.values()]){
   const here=tests.has(e.id),photo=!!e.sha&&cloudHeld.has((e.full?.sha||e.sha).slice(0,32));
   if(e.print&&!here)await cloudMark(e.id,{print:'',photo:0});
   else if(!!e.photo!==photo||photo&&e.lost)await cloudMark(e.id,{photo:photo?1:0,lost:0})
  }
+ await cloudAskFor(cloudMine().filter(r=>cloudUnsure(r)&&tests.has(r.id)).map(r=>r.id),true);cloudFresh=true;
  persist(cloudCheckKey,String(began));return {tests,photos}
 }
 function cloudWorked(){cloudFails=0;cloudWait=5000;cloudTrouble='';persist(cloudLastKey,String(Date.now()))}
@@ -169,7 +219,8 @@ async function cloudRun(){
     if(!cloudFree()||document.hidden||to!==cloudTo)return;
     const p=cloudPending(),tests=p.tests.filter(r=>!cloudSkipped(r)),photos=p.photos.filter(r=>!cloudSkipped(r));
     cloudPaint(p);
-    if(tests.length)await cloudSendTests(tests);
+    if(!cloudFresh&&tests.some(r=>cloudDone.get(r.id)?.ask&&cloudUnsure(r)))await cloudCheck();
+    else if(tests.length)await cloudSendTests(tests);
     else if(p.gone.length)await cloudGone(p.gone);
     else if(cloudBack?.photos.length)await cloudFillPhoto();
     else if(photos.length){await cloudSetup();await cloudSendPhoto(photos[0])}
@@ -219,8 +270,13 @@ async function cloudApply(text){
  if(s.list&&!pref(listPref))persist(listPref,s.list);
  if(s.form&&!await formStore())await formStore({name:s.form.name,file:new Blob([cloudBytes(s.form.data)])})
 }
+// A test from Drive, with its small picture until the full photo has come.
+async function cloudSmall(s){
+ const pics=s.row.m.burst?.rows,blob=photoFromURL(pics?.[s.row.m.burst.pick||0]?.preview)||photoFromURL(pics?.find(p=>p?.preview)?.preview)||keptBlank(),bytes=new Uint8Array(await photoRead(blob));
+ return (await backupRows({items:[{row:{...s.row,small:true},type:blob.type,size:blob.size,crc:crc32(bytes)}],profiles:toolsDB},()=>blob)).rows[0]
+}
 async function cloudRestore(found,report){
- restoring=true;let back=0;const failed=[];
+ restoring=true;let back=0;const failed=[],here=new Map(records.map(r=>[r.id,r]));
  try{
   for(const s of found.setups){
    const [data]=(await cloudAsk('get',{ids:[s.file]},90000)).files;
@@ -235,8 +291,7 @@ async function cloudRestore(found,report){
     try{
      const s=JSON.parse(cloudText(data));if(s.gone)continue;
      if(s.row.id!==id)throw Error('Wrong test');
-     const pics=s.row.m.burst?.rows,blob=photoFromURL(pics?.[s.row.m.burst.pick||0]?.preview)||photoFromURL(pics?.find(p=>p.preview)?.preview)||keptBlank(),bytes=new Uint8Array(await photoRead(blob));
-     const {rows:[row]}=await backupRows({items:[{row:{...s.row,small:true},type:blob.type,size:blob.size,crc:crc32(bytes)}],profiles:toolsDB},()=>blob);
+     const row=await cloudSmall(s);if(restoreAs(row,here).id!==id)continue;
      try{await storeRow('add',row)}catch(e){if(e?.name!=='ConstraintError')throw e}
      await cloudMark(id,{print:cloudPrint(row),sha:s.photo.sha,photo:found.photos.has(s.photo.sha.slice(0,32))?1:0,full:s.photo,gone:0});back++
     }catch(e){if(/quota/i.test(e?.name+e?.message))throw e;console.error('Bring back',id,e);failed.push(id)}
@@ -274,6 +329,8 @@ function cloudWords(p=cloudPending()){
  if(cloudTrouble==='key')return ['Stopped. Connect again','warn'];
  if(cloudTrouble==='full')return [left+' waiting. Google Drive is full','warn'];
  if(cloudBack)return [cloudBack.photos.length+' full photos still coming back',''];
+ const thin=cloudMine().filter(r=>r.small&&(!cloudDone.get(r.id)?.full||cloudDone.get(r.id).lost)).length;
+ if(!left&&thin)return [all+' backed up, '+thin+' with only a small photo',''];
  if(!left)return [all?'All '+all+' backed up':'Ready',''];
  const what=tests?tests+(tests===1?' patch':' patches'):photos+(photos===1?' photo':' photos');
  if(cloudTrouble==='google')return [what+' waiting. Drive is not answering','warn'];
@@ -333,6 +390,7 @@ async function cloudLoad(){
  try{for(const e of await cloudStore(t=>t.getAll())||[])cloudDone.set(e.id,e)}catch(e){console.error('Safety copy list',e)}
  cloudLoaded=true
 }
+function cloudDeleted(id){const e=cloudDone.get(id);if(cloudTo&&e?.print&&!e.gone)cloudMark(id,{gone:1})}
 let cloudTick=0,cloudReady=false;
 function cloudWatch(){
  if(!cloudTo||!cloudReady)return;

@@ -6,7 +6,8 @@ const dayKey='sandpatch.day.at',dayAskKey='sandpatch.day.asked',dayBackup='SandP
 // What the last file held: the tests from a time on. By name: `left` go in once
 // more, as their GPS or photo came later or their part failed its check. `small` and
 // `lost` went in without their full photo, and go in again only once it is there.
-const dayLastKey='sandpatch.day.last',dayLast=()=>{try{const v=JSON.parse(pref(dayLastKey)||'null');const list=k=>Array.isArray(v?.[k])?v[k]:[];return {from:Number.isFinite(v?.from)?v.from:null,left:list('left'),small:list('small'),lost:list('lost')}}catch{return {from:null,left:[],small:[],lost:[]}}};
+// `also` are older tests that were in that file too, for making it again.
+const dayLastKey='sandpatch.day.last',dayLast=()=>{try{const v=JSON.parse(pref(dayLastKey)||'null');const list=k=>Array.isArray(v?.[k])?v[k]:[];return {from:Number.isFinite(v?.from)?v.from:null,left:list('left'),small:list('small'),lost:list('lost'),also:list('also')}}catch{return {from:null,left:[],small:[],lost:[],also:[]}}};
 const dayAt=()=>+pref(dayKey)||0,dayOf=t=>new Date(t).toDateString();
 const dayName=t=>new Date(t).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'});
 const dayCount=(n,word)=>n+' '+word+(n===1?'':'s');
@@ -92,7 +93,7 @@ async function finishDay(){
   for(const r of mine)if(back.has(r.id)&&!r.small||gone.has(r.id)&&r.blob?.size&&await photoRead(r.blob))again.add(r.id);
   if(!mine.length){phase('No saved tests yet.');box.querySelector('progress').hidden=true;return}
   // Nothing new: make the last day's file again, in case it was lost.
-  const last=dayOf(Math.max(...mine.map(r=>r.time))),rows=(fresh.length?mine.filter(r=>r.time>before||again.has(r.id)):mine.filter(r=>dayOf(r.time)===last||held.from!==null&&r.time>held.from||again.has(r.id))).sort(jobSort);
+  const last=dayOf(Math.max(...mine.map(r=>r.time))),rows=(fresh.length?mine.filter(r=>r.time>before||again.has(r.id)):mine.filter(r=>dayOf(r.time)===last||held.from!==null&&r.time>held.from||again.has(r.id)||held.also.includes(r.id))).sort(jobSort);
   const saved=await formStore().catch(()=>null);phase('Filling your Excel form…');
   const {forms,failed}=await dayForms(rows,all,saved),parts=jobParts(rows),roads=[...new Set(rows.map(r=>r.fields.road).filter(Boolean))];
   const stem=now().replace(/:/g,'-')+'-'+(roads.length===1?jobSlug(roads[0])||'Road':roads.length+'-roads');
@@ -111,12 +112,15 @@ async function finishDay(){
    dayOffer(box,zip,stem+(parts.length>1?'-part'+(i+1)+'of'+parts.length:'')+'.zip',
     '<ul class="dayList">'+(i?'':(!saved?line(0,'Your Excel form is not chosen yet, so it is left out.<br><button class="textBtn" id="dayForm">Choose my form</button><input type="file" id="dayFormFile" hidden><span id="dayFormError" class="fieldWarn" role="alert"></span>'):(forms.length?line(1,'Your Excel form, filled: '+esc(forms.map(f=>f[0].slice(13,-5)).join(', '))):'')+failed.map(f=>line(0,esc(f))).join('')))+
     line(1,dayCount(photos,fresh.length&&fresh.length<mine.length?'new photo':'photo'))+(unread.length?line(1,dayCount(unread.length,'photo')+' the app could not read'):'')+(good?line(1,'Backup of these tests'):line(0,'The backup part did not pass its check. Use Save backup as well.'))+
+    (parts[i].some(r=>r.small)?line(0,dayCount(parts[i].filter(r=>r.small).length,'test')+' with only a small picture. The full photo was not stored on this phone.'):'')+
     lost.map(r=>line(0,'A photo could not be read: '+esc([r.fields.road,chainFor(r)?'CH '+chainFor(r):'',r.m.position].filter(Boolean).join(' · ')||r.id)+'. Its readings are in the results sheet and the backup.')).join('')+
     (keptDraft?line(0,keptDrafts.length===1?'1 unsaved test is not in this file. Open it from the start screen.':keptDrafts.length+' unsaved tests are not in this file. Open them from the start screen.'):'')+'</ul>',
     parts.length>1?'Save part'+label:'Save the day',()=>{
      if(i+1<parts.length)return step(i+1).catch(fail);
      const now=new Set(rows.map(r=>r.id)),later=list=>list.filter(id=>!now.has(id));
-     persist(dayLastKey,JSON.stringify({from:fresh.length?before:held.from,left:[...new Set([...left,...fileNews])],small:[...later(held.small),...rows.filter(r=>r.small).map(r=>r.id)],lost:[...later(held.lost),...bad]}));persist(dayKey,String(at));backupSaved(at,[...left,...bad,...fileNews,...later([...backupLeft()])]);syncExcel();refusedTidy(at-3*864e5).catch(()=>{});
+     const from=fresh.length?before:held.from,text=JSON.stringify({from,also:rows.filter(r=>from!==null&&r.time<=from).map(r=>r.id),left:[...new Set([...left,...fileNews])],small:[...later(held.small),...rows.filter(r=>r.small).map(r=>r.id)],lost:[...later(held.lost),...bad]});
+     // On a phone too full to note this, the same tests are asked for again.
+     persist(dayLastKey,text);if(pref(dayLastKey)===text)persist(dayKey,String(at));backupSaved(at,[...left,...bad,...fileNews,...later([...backupLeft()])]);syncExcel();refusedTidy(at-3*864e5).catch(()=>{});
      box.innerHTML='<p><b>'+dayCount(rows.length,'test')+' handed over.</b></p><p>The phone cannot see whether the file arrived, so check it is where you put it. Your tests also stay on this phone.</p><button class="btn primary full" id="dayDone">Done</button>';on('dayDone',closeM)
     });
    if($('dayForm')){
