@@ -190,6 +190,14 @@ function keptGPS(row,fix){
  if(!kept.row.m.gps){kept.row.m.gps=fix;keptNote(kept.row,kept.edit)}
  return true
 }
+// A test opened with its small picture can get its full photo meanwhile, from a
+// backup, from Drive or from the camera. An edit then keeps the stored photo.
+async function fullerPhoto(now,row){
+ const a=now?.m?.burst,b=row.m.burst;
+ if(!now||now.small||!a?.capturedAt||a.capturedAt!==b?.capturedAt||a.arrived!==b.arrived||photoSize(now)<=photoSize(row))return;
+ const bytes=await photoRead(now.blob);if(!bytes)return;
+ row.blob=photoMade(bytes,now.blob.type||'image/jpeg');delete row.small;row.fields={...row.fields,notes:String(row.fields.notes||'').replace(keptWords,'').trim()}
+}
 async function keptStore(row,edit,put=row){
  const base=row.id;
  for(let n=2;;n++){
@@ -199,6 +207,7 @@ async function keptStore(row,edit,put=row){
   if(old.time===row.time&&sameSaved(old,put)&&await samePhoto(old.blob,await photoRead(put.blob)).catch(()=>false))return old;
   // The full test takes the place of its own small copy.
   if(old.small&&old.time===row.time)return storeRow('put',put);
+  await fullerPhoto(old,put);
   // The same test, stored earlier: this is a change to it, or it has since got its GPS.
   if(edit&&old.time<=row.time||old.m.burst?.capturedAt&&old.m.burst.capturedAt===row.m.burst?.capturedAt)return old.time>row.time?old:storeRow('put',put);
   row.id=base+'-R'+n
@@ -243,7 +252,7 @@ async function keptRecover(){
    const draft=drafts.find(d=>photoSize(d)&&at&&d.m?.burst?.capturedAt===at&&d.m.burst.arrived===x.m.burst.arrived),rows=x.m.burst?.rows||[],preview=rows[x.m.burst?.pick||0]?.preview;
    const full=draft&&photoOpen(draft).blob||x.edit&&old?.blob,photo=full||photoFromURL(preview)||keptBlank();
    for(const r of rows)if(!r.preview)r.preview=preview||keptBlank.url;
-   const row={id:x.id,time:x.time,blob:photo,original:cp(x.m),m:x.m,fields:full?x.fields:{...x.fields,notes:[x.fields.notes,keptWords].filter(Boolean).join(' ')}};
+   const row={id:x.id,time:x.time,...(full?{}:{small:true}),blob:photo,original:cp(x.m),m:x.m,fields:full?x.fields:{...x.fields,notes:[x.fields.notes,keptWords].filter(Boolean).join(' ')}};
    try{await keptStore(row,x.edit);keptDrop(x.id)}catch(e){await keptHold(row,x.edit,e)}
    records=[row,...records.filter(r=>r.id!==row.id)].sort((a,b)=>b.time-a.time);back++;
    if(draft&&full){draftsBack.add(draft.at);await draftSettle().catch(()=>{})}
@@ -266,9 +275,11 @@ function keptBlank(){
  const c=document.createElement('canvas');c.width=400;c.height=300;const g=c.getContext('2d');g.fillStyle='#ddd';g.fillRect(0,0,400,300);g.fillStyle='#333';g.font='22px sans-serif';g.fillText('Photo was not stored',90,155);
  keptBlank.url=c.toDataURL('image/jpeg',.8);return photoFromURL(keptBlank.url)
 }
-// Everything saved, with the tests that still wait to be stored.
-async function allRows(){
- let rows;try{rows=await storeData('getAll')}catch(e){if(!keptRows.size)throw e;rows=[]}
+// Everything saved, with the tests that still wait to be stored. When the storage
+// cannot be read, a list on the screen shows what was read before (`shown`), but a
+// file must never be made from part of the tests.
+async function allRows(shown=false){
+ let rows;try{rows=await storeData('getAll')}catch(e){if(!shown||!keptRows.size)throw e;rows=records}
  return [...[...keptRows.values()].map(k=>k.row),...rows.filter(r=>![...keptRows.values()].some(k=>k.row.id===r.id))]
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){keptWait=2000;keptRetry()}});

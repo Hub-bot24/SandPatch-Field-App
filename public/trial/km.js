@@ -4,8 +4,10 @@
 // their name; the chainage is worked out here, every time, from the saved tests.
 // Without a known chainage the first stop is 0 and `zero` is set: the files then
 // say that it was measured from the first stop. Older projects have no plan.km.
-// plan.km={dir:1|-1, marks:{station: metres}, zero}
+// plan.km={dir:1|-1, marks:{station: metres}, zero, ways:{station: 1|-1}}. `ways` is
+// for a direction changed at a later marker: the stops before it keep theirs.
 const kmTurn=20,kmRound=10;
+const kmWay=(km,s)=>km?.ways?.[Object.keys(km.ways).map(Number).sort((a,b)=>a-b).findLast(k=>k<=s)]??km?.dir??1;
 const kmKnown=p=>!!p?.km&&Object.keys(p.km.marks).length>0;
 // Where a stop is: the first patch there with a usable GPS, so the chainage does
 // not move while the rest of the stop is done. If the others show that the first
@@ -64,7 +66,7 @@ function kmStops(km,fixes,stations){
   // Counted from the known chainage before it, or back from the first one. Where
   // that stop has no GPS there is nothing to measure from.
   const from=marks.findLast(k=>k<s)??marks[0];
-  if(along.has(s)&&along.has(from))out.set(s,{m:km.marks[from]+km.dir*(along.get(s)-along.get(from)),how:'gps',bend:false,back:back.has(s),ask:ask.has(s)})
+  if(along.has(s)&&along.has(from))out.set(s,{m:km.marks[from]+kmWay(km,from)*(along.get(s)-along.get(from)),how:'gps',bend:false,back:back.has(s),ask:ask.has(s)})
  }
  legs.forEach((leg,i)=>{
   const k=out.get(leg.s);
@@ -123,12 +125,16 @@ function kmSheet(done){
  if(start===undefined)return;
  modal('Set the chainage','<div class="runBox" id="kmBox"><p>Type a chainage you know, such as from a marker. '+(p.km&&!p.km.zero?'The stops after it follow from there. The stops before it stay as they are.':'The whole run moves with it.')+'</p>'+
  '<label>Stop<select id="kmStop">'+choices.map(s=>'<option value="'+s+'">Stop '+(s+1)+(run.has(s)?' · CH '+kmShown(run.get(s)):'')+(tested.includes(s)?'':' · not tested yet')+'</option>').join('')+'</select></label>'+
- '<label>Chainage at this stop (m)<input type="number" step="any" inputmode="decimal" id="kmValue"></label>'+kmFields(p.km?.dir??1)+
+ '<label>Chainage at this stop (m)<input type="number" step="any" inputmode="decimal" id="kmValue"></label>'+kmFields(kmWay(p.km,start))+
  '<p id="runError" role="alert"></p><div class="runBar"><button class="btn primary full" id="kmSet">Save</button>'+(kmKnown(p)&&!p.km.zero?'<button class="btn full" id="kmOff">Count from 0 at the first stop instead</button>':'')+'</div></div>');
  $('kmStop').value=String(start);kmWire();
+ $('kmStop').onchange=()=>$('kmDir').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.dir===kmWay(p.km,+$('kmStop').value)));
  on('kmSet',()=>{try{
   resetWarnings();const at=+$('kmStop').value,value=runMetres('kmValue','Enter the chainage.')/1000,dir=kmRead();
-  routeEdit(q=>{q.km={dir,marks:{...q.km?.zero?{}:q.km?.marks,[at]:value},...(q.km?.turns?{turns:q.km.turns}:{})}});closeM();toast('Stop '+(at+1)+' is CH '+value+'.');done()
+  routeEdit(q=>{
+   const marks={...q.km?.zero?{}:q.km?.marks,[at]:value},first=Math.min(...Object.keys(marks).map(Number))===at,ways={...q.km?.zero?{}:q.km?.ways};
+   if(first)delete ways[at];else ways[at]=dir;
+   q.km={dir:first?dir:q.km.dir,marks,...(Object.keys(ways).length?{ways}:{}),...(q.km?.turns?{turns:q.km.turns}:{})}});closeM();toast('Stop '+(at+1)+' is CH '+value+'.');done()
  }catch(e){if(!$('body').querySelector('.fieldWarn'))routeError(e)}});
  if($('kmOff'))on('kmOff',()=>{try{routeEdit(q=>{q.km={dir:1,marks:{0:0},zero:true,...(q.km?.turns?{turns:q.km.turns}:{})}});closeM();done()}catch(e){routeError(e)}})
 }

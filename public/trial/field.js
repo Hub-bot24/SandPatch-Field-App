@@ -223,8 +223,10 @@ async function commitRecord(next){
  const checked=!!$('checked')?.checked;
  const row={id:recordId||'SP-'+Date.now().toString(36).toUpperCase(),time:Date.now(),blob,original,m:{...cp(m),checked,design:guideOf(guideHere())},fields:Object.fromEntries(fields.map(k=>[k,$(k).value]))};
  closeM();
- try{
  const old=records.find(r=>r.id===row.id),was=row.id;
+ // A test with only its small picture still waits for its full one.
+ if(old&&recordId&&(old.small?blob?.size===old.blob?.size:!old.blob?.size))row.small=true;
+ try{
  await verifiedPut(row);if(values(row.m).depth)failedShots=0;
  for(const id of new Set([was,row.id])){const k=keptRows.get(id);if(k){keptRows.delete(id);keptDrop(id,k.note)}}
  draftClear();stoneSaved(row,!recordId);records=[row,...records.filter(r=>r.id!==row.id)];syncExcel();m.checked=checked;dirty=false;recordId=row.id;update();stationUpdate();
