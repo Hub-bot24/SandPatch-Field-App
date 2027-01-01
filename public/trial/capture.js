@@ -106,7 +106,7 @@ async function arrivedWhole(a){
   const c=canvasFor(...size);c.getContext('2d').drawImage(img,0,0,...size);
   const blob=await photoFrom(c,.92);c.width=0;if(!blob)return false;
   const {small,...whole}=row,copy=await storeRow('swap',{...whole,blob,fields:{...row.fields,notes:row.fields.notes.replace(keptWords,'').trim()}},was=>was?.time===row.time&&was.small);
-  records=records.map(r=>r.id===row.id?copy:r);return true
+  records=records.map(r=>r.id===row.id?copy:r);fileMissed(row.id);return true
  }catch(e){console.error('Full photo',e);return false}
  finally{URL.revokeObjectURL(url)}
 }

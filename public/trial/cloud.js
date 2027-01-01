@@ -261,7 +261,7 @@ async function cloudFillPhoto(){
   const now=await storeData('get',id);
   if(now?.small){
    const {small,...whole}=now,notes=String(now.fields.notes||'').replace(keptWords,'').trim(),said=notes!==(now.fields.notes||''),copy=await storeRow('swap',{...whole,fields:{...now.fields,notes},blob:photoMade(bytes.buffer,full.type)},was=>was?.time===now.time&&was.small);
-   records=records.map(r=>r.id===id?copy:r);await cloudMark(id,{print:said?'':cloudPrint(copy),photo:1})
+   records=records.map(r=>r.id===id?copy:r);fileMissed(id);await cloudMark(id,{print:said?'':cloudPrint(copy),photo:1})
   }
  }else await cloudMark(id,{lost:1});
  cloudBack?.photos.shift();if(cloudBack&&!cloudBack.photos.length)cloudBack=null

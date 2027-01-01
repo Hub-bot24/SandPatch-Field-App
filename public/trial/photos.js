@@ -237,6 +237,9 @@ async function keptRetry(){
   if(done){if(!dirty)draftClear();syncExcel();if(!keptRows.size){toast(done===1?'The photo is stored now.':done+' photos are stored now.')}}
  }
 }
+// Every open window holds this lock, and it goes when the window does.
+globalThis.navigator?.locks?.request?.('sandpatch-window',{mode:'shared'},()=>new Promise(()=>{}))?.catch?.(()=>{});
+async function onlyWindow(){try{const {held}=await within(navigator.locks.query(),3000);return held.filter(l=>l.name==='sandpatch-window').length===1}catch{return false}}
 // At the start: a reading that was written down but never confirmed.
 async function keptRecover(){
  const list=keptList().filter(x=>!keptRows.has(x.id));if(!list.length)return;
@@ -244,11 +247,13 @@ async function keptRecover(){
  try{await draftHeld;drafts=(await draftList()).map(x=>x.draft)}catch{}
  for(const x of list){
   // Another window may be in the middle of saving it.
-  if(Date.now()-x.time<20000){later=true;continue}
+  if(Date.now()-x.time<20000&&!await onlyWindow()){later=true;continue}
   try{
    if(!x.id||!x.fields||!x.m?.axes){keptDrop(x.id);continue}
    const old=await storeData('get',x.id),at=x.m.burst?.capturedAt;
-   if(old&&(old.time>=x.time||at&&old.m.burst?.capturedAt===at&&!x.edit)){keptDrop(x.id);continue}
+   // Another photo may have taken this spot since. Then both tests are kept.
+   const shot=!!at&&old?.m.burst?.capturedAt===at&&old.m.burst.arrived===x.m.burst.arrived;
+   if(old&&(shot?old.time>=x.time||!x.edit:(!at||x.edit)&&old.time>=x.time)){keptDrop(x.id);continue}
    const draft=drafts.find(d=>photoSize(d)&&at&&d.m?.burst?.capturedAt===at&&d.m.burst.arrived===x.m.burst.arrived),rows=x.m.burst?.rows||[],preview=rows[x.m.burst?.pick||0]?.preview;
    const full=draft&&photoOpen(draft).blob||x.edit&&old?.blob,photo=full||photoFromURL(preview)||keptBlank();
    for(const r of rows)if(!r.preview)r.preview=preview||keptBlank.url;

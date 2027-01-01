@@ -172,19 +172,20 @@ async function backupRows({items,profiles,plans=[]},photo){
 async function backup(all=null){
  const b=$('backupNow');if(b){b.disabled=true;b.textContent='Preparing backup…'}
  try{
- const at=Date.now(),mine=(await allRows()).filter(r=>!r.m.sample).sort(jobSort),since=+pref(backupKey)||0,fresh=mine.filter(r=>r.time>since);
+ const at=Date.now(),mine=(await allRows()).filter(r=>!r.m.sample).sort(jobSort),since=+pref(backupKey)||0,missed=backupLeft(),fresh=mine.filter(r=>r.time>since||missed.has(r.id));
+ fileNews.clear();
  if(all===null&&since&&jobParts(mine).length>1){
   const n=jobParts(mine).length;
   modal('Save backup','<div class="runBox"><p>'+(mine.length-fresh.length)+' of '+mine.length+' tests are in an earlier backup or Finish day file.</p><button class="btn primary full" id="backupNew"'+(fresh.length?'':' disabled')+'>'+(fresh.length?'Only the '+fresh.length+' new test'+(fresh.length===1?'':'s'):'Nothing new to back up')+'</button><button class="btn full" id="backupAll">Everything again, in '+n+' files</button></div>');
   on('backupNew',()=>backupStart(false));on('backupAll',()=>backupStart(true));return
  }
  const list=all===false?fresh:mine,parts=jobParts(list),many=parts.length>1;
- let unsafe=false;
+ const left=new Set();
  const step=async i=>{
   const part=parts[i]||[],file=await packBackup(part,toolsDB,routeStore.plans),seen=await unpackBackup(file),name=many?'part'+(i+1)+'of'+parts.length:'';
   offerFile(file,(many?'-'+name:'')+'.spbackup',many?'Backup, part '+(i+1)+' of '+parts.length:'Backup ready',seen.rows.length+' tests with photos. Send it to yourself or save it to Files, then keep a copy off this phone.'+backupWords(seen),()=>{
-   if(seen.skipped.length)unsafe=true;
-   if(i+1===parts.length||!many){if(!unsafe)persist(backupKey,String(Math.max(at,+pref(backupKey)||0)));syncExcel();return}
+   const whole=new Set(seen.rows.filter(r=>!r.small||part.find(x=>x.id===r.id)?.small).map(r=>r.id));for(const r of part)if(!whole.has(r.id))left.add(r.id);
+   if(i+1===parts.length||!many){backupSaved(at,[...left,...fileNews]);syncExcel();return}
    if($('backupNext'))return;
    $('fileMsg').insertAdjacentHTML('afterend','<button class="btn primary full" id="backupNext">Next: part '+(i+2)+' of '+parts.length+'</button>');
    on('backupNext',()=>{$('backupNext').disabled=true;$('backupNext').textContent='Preparing part '+(i+2)+'…';step(i+1).catch(failed)})
@@ -203,7 +204,9 @@ function restoreOver(old,r){
  const at=old.m.burst?.capturedAt,same=!!at&&r.m.burst?.capturedAt===at&&r.m.burst.arrived===old.m.burst.arrived;
  const whole=(row,blob)=>{const {small,...rest}=row;return {...rest,blob,fields:{...row.fields,notes:String(row.fields.notes||'').replace(keptWords,'').trim()}}};
  if(r.time>old.time)return {was:old,row:same&&r.small&&!old.small&&old.blob?.size?whole(r,old.blob):r};
- return same&&old.small&&!r.small?{was:old,row:whole(old,r.blob)}:null
+ if(same&&old.small&&!r.small)return {was:old,row:whole({...old,m:old.m.gps||old.m.gpsOff||!r.m.gps?old.m:{...old.m,gps:r.m.gps}},r.blob)};
+ // The GPS of a photo can come after the first file was made.
+ return same&&!old.m.gps&&!old.m.gpsOff&&r.m.gps&&r.time===old.time?{was:old,row:{...old,m:{...old.m,gps:r.m.gps}}}:null
 }
 async function restore(file){
  if(!file)return;
@@ -245,7 +248,17 @@ async function restore(file){
  }catch(e){console.error('Restore',e);modal('Backup could not be verified','<p>No records imported. Select an intact SandPatch backup or Finish day ZIP from this app.</p>')}
 }
 // Sharing on iPhone needs its own tap, after the file has been made.
-const backupKey='sandpatch.backup.at';
+const backupKey='sandpatch.backup.at',backupLeftKey='sandpatch.backup.left';
+// Tests that are not in any backup as they are now, although they are older than the
+// last one: the photo could not be read then, or the photo or the GPS came later.
+const backupLeft=()=>{try{const v=JSON.parse(pref(backupLeftKey)||'[]');return new Set(Array.isArray(v)?v:[])}catch{return new Set()}};
+function backupSaved(at,left){persist(backupLeftKey,JSON.stringify([...new Set(left)]));persist(backupKey,String(Math.max(at,+pref(backupKey)||0)))}
+const fileNews=new Set();
+function fileMissed(id){
+ fileNews.add(id);
+ if(+pref(backupKey))persist(backupLeftKey,JSON.stringify([...backupLeft().add(id)]));
+ if(dayAt()){const last=dayLast();persist(dayLastKey,JSON.stringify({...last,left:[...new Set([...last.left,id])]}))}
+}
 function offerFile(file,ending,title,note,done){
  const name='SandPatch-TEST-'+now().replace(/:/g,'-')+ending;
  let payload=null;
@@ -262,7 +275,7 @@ function offerFile(file,ending,title,note,done){
   if(done&&!$('fileYes')){$('fileMsg').insertAdjacentHTML('afterend','<button class="btn primary full" id="fileYes">It is there</button>');on('fileYes',()=>{$('fileYes').remove();done()})}
  })
 }
-function unbackedCount(){const at=+pref(backupKey)||0;return records.filter(r=>!r.m.sample&&r.time>at).length}
+function unbackedCount(){const at=+pref(backupKey)||0;const left=backupLeft();return records.filter(r=>!r.m.sample&&(r.time>at||left.has(r.id))).length}
 let storageAsked=false;
 function protectStorage(){if(storageAsked)return;storageAsked=true;navigator.storage?.persist?.().catch(()=>{})}
 const isPhoneApp=()=>navigator.standalone===true||!!window.matchMedia?.('(display-mode: standalone)').matches;

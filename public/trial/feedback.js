@@ -250,7 +250,7 @@ async function addGPSIfUnchanged(row,fix,tries=3){
  if(recordId===row.id&&blob&&photoBytes.has(blob)&&blob.size===photoSize(copy)&&m.burst?.capturedAt&&m.burst.capturedAt===copy.m.burst?.capturedAt)copy.blob=blob;
  const bytes=await photoRead(copy.blob);if(!bytes)return false;
  const old=copy.m;copy.m={...old,gps:fix};
- try{await storeRow('swap',copy,mine);return true}
+ try{await storeRow('swap',copy,mine);if(typeof fileMissed==='function')fileMissed(row.id);return true}
  catch(e){
   if(e?.told){while(busy)await new Promise(r=>setTimeout(r,60));return tries>1?addGPSIfUnchanged(row,fix,tries-1):false}
   const left=await storeData('get',row.id).catch(()=>null),whole=left&&await samePhoto(left.blob,bytes).catch(()=>false);
