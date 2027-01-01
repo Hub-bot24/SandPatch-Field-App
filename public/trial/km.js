@@ -156,7 +156,10 @@ function wayAsk(row){
 function kmSheet(done){
  const p=routeActive(),c=routeProgress;if(!p?.quick||busy)return;
  const run=kmRun(p),tested=[...new Set([...c.done].map(k=>+k.split('-')[0]))].sort((a,b)=>b-a),next=c.slot?.station;
- const choices=[...new Set([...(next!==undefined&&!tested.includes(next)?[next]:[]),...tested])].slice(0,8),start=tested[0]??next;
+ const choices=[...new Set([...(next!==undefined&&!tested.includes(next)?[next]:[]),...tested])].slice(0,8);
+ // At a marker further on, before the first photo there, it is the next stop that is meant.
+ const last=kmPlaces(p,records.filter(r=>r.m.route?.id===p.id&&!r.m.sample)).get(tested[0]),here=warmFix&&Math.abs(Date.now()-Date.parse(warmFix.at))<60000?warmFix:null,
+  away=choices[0]===next&&!tested.includes(next)&&last&&here&&groundGap(last,here)>20+last.acc+here.acc,start=away?next:tested[0]??next;
  if(start===undefined)return;
  // Going back along the road, the chainage goes the other way than the lane does.
  const isBack=s=>!!run.get(tested.includes(s)?s:tested.find(k=>k<s))?.back,going=s=>kmWay(p.km,s,isBack)*(isBack(s)?-1:1);
