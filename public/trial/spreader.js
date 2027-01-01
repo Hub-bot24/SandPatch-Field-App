@@ -15,7 +15,7 @@
 //     light. In the stored photo values, blur moves a half-way edge towards
 //     the dark side, which makes the base read small and the sand read big.
 const spreaderDefaults={pad:75.1,disc:75.1,base:8.4,height:74,tube:34.2};
-const spreaderLimits={discSeen:.47,view:10,aim:6,rms:.16,half:.09,loose:.12,rim:.9,refit:.12,firm:[.35,.25],metal:225,support:.45,gap:130,minRadius:45,hole:.86,sandyLeast:.92,sandyMost:1.12,ringSeen:.41,faintest:.38,near:.03,faint:.06,usual:.07,stated:[.9,1.13],unstated:[.88,1.25],slight:.025,sand:.006,sandAtMost:.022,sandLearnt:[.015,.018],tubeLow:.962,rough:.07,clear:.47,tubeSeen:.28,lens:.601};
+const spreaderLimits={hazy:[.2,.02,.05],discSeen:.47,view:10,aim:6,rms:.16,half:.09,loose:.12,rim:.9,refit:.12,firm:[.35,.25],metal:225,support:.45,gap:130,minRadius:45,hole:.86,sandyLeast:.92,sandyMost:1.12,ringSeen:.41,faintest:.38,near:.03,faint:.06,usual:.07,stated:[.9,1.13],unstated:[.88,1.25],slight:.025,sand:.006,sandAtMost:.022,sandLearnt:[.015,.018],tubeLow:.962,rough:.07,clear:.47,tubeSeen:.28,lens:.601};
 const LINEAR=(()=>{const t=new Float32Array(256);for(let i=0;i<256;i++)t[i]=255*Math.pow(i/255,2.2);return t})();
 function linearGray(data,w,h){
  const g=new Float32Array(w*h);
@@ -349,7 +349,9 @@ function tubeSize(lin,w,h,rim,R,low=0){
   const ring=search(low,1.06),ratio=best[1]/ring[1];
   if(ring[0]>.8*best[0]&&ring[1]>low&&ratio>spreaderLimits.hole-.03&&ratio<spreaderLimits.hole+.06)return {size:ring[1],score:ring[0],hole:true}
  }
- return {size:best[1],score:best[0]}
+ // Seen faintly, something else can stand out more: then also the best at its right size.
+ const near=best[0]<spreaderLimits.tubeSeen?search(.98,1.021):null;
+ return {size:best[1],score:best[0],...(near?{near:{size:near[1],score:near[0]}}:{})}
 }
 // The size the tube has against the base for a view `v` times the one assumed.
 const tubeAt=(v,D,height)=>v*(D-height)/(v*D-height);
@@ -701,6 +703,11 @@ function spreaderFrame(data,w,h,dims){
   }
   return pose.view<=L.view?{e,rim,point,pose,info,byTube:true}:null
  };
+ const faintTube=found=>{
+  const [score,off,rms]=spreaderLimits.hazy,{near}=found.tube;
+  if(!near||near.score<score||Math.abs(near.size-1)>off||found.pose.rms>rms||found.pose.gap>60)return false;
+  found.tube=near;return true
+ };
  let why=null;
  // A wider base seen at too much of a lean means the smaller ring is its tube.
  if(best&&leaning.some(e=>e.major>1.25*best.e.major&&hypot(e.cx-best.e.cx,e.cy-best.e.cy)<.6*e.major))why=fail('angle',{points:[best.point],...best.info,rim:null});
@@ -710,7 +717,10 @@ function spreaderFrame(data,w,h,dims){
  else if(!best)why=worst?worst.out:fail('noSpreader');
  // Where glare hides the base, the tube can pass for it and the patch then
  // reads half as wide again. It has no tube of its own standing on it.
- else if(!given&&(best.tube||=tubeOf(best)).score<spreaderLimits.tubeSeen)why=fail('angle',{points:[best.point],...best.info,tube:[+best.tube.size.toFixed(3),+best.tube.score.toFixed(2)],rim:null});
+ // In haze or shade its tube shows faintly. Then a whole, clean ring counts as the
+ // base when what shows of the tube has just the right size: on a tube taken for
+ // the base nothing does.
+ else if(!given&&(best.tube||=tubeOf(best)).score<spreaderLimits.tubeSeen&&!faintTube(best))why=fail('angle',{points:[best.point],...best.info,tube:[+best.tube.size.toFixed(3),+best.tube.score.toFixed(2)],rim:null});
  if(why){best=dims.byTube?byTube():null;if(!best)return why}
  const {pose,info,point,rim}=best;
  // The base sets the size. The top of the tube, a known height above it, then

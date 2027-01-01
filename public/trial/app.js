@@ -18,7 +18,7 @@ const now=()=>{let d=new Date();return new Date(d.getTime()-d.getTimezoneOffset(
 const format=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—', cp=o=>JSON.parse(JSON.stringify(o)), show=p=>[(p[0]-view.x)*view.k+cw/2,(p[1]-view.y)*view.k+ch/2],source=p=>[clamp((p[0]-cw/2)/view.k+view.x,0,img.width),clamp((p[1]-ch/2)/view.k+view.y,0,img.height)];
 // Shown on the retake screen and kept with every photo, so a report from site
 // says which version it came from. Change it with every version put online.
-const APP_VERSION='1 Jan, 1';
+const APP_VERSION='1 Jan, 2';
 const persist=(k,v)=>{try{localStorage.setItem('trial:'+k,v)}catch{}},pref=k=>{try{return localStorage.getItem('trial:'+k)||''}catch{return ''}};
 function newState(name,sample){return {name,sample,vol:50,mm:100,manual:[null,null,null,null],tag:null,scale:null,ready:false,gps:null,position:'',lanes:2,centreLane:false,left:false,right:false,mixed:false,weak:[],axes:[],checked:false,mode:'auto',auto:false}}
 function snapshot(){historyStack.push(cp(m));if(historyStack.length>30)historyStack.shift();dirty=true;m.checked=false}
@@ -586,7 +586,7 @@ function draftOffer(){
 }
 on('save',()=>saveRecord());on('save2',()=>saveRecord());
 function filtered(){let q=$('query').value.toLowerCase();return records.filter(r=>passFilter(r)&&[r.id,r.m.position,r.m.tool?.name,r.m.tool?.mark,...Object.values(r.fields)].join(' ').toLowerCase().includes(q))}
-function status(r){return r.m.sample?'Example':!values(r.m).depth?'Retake':manualComplete(r.m)?'Manual':sandEstimate(r.m)?'Estimate · blown sand':r.m.frame?.spreader?'Spreader · not proven':r.m.checked?'Field checked':'Photo · experimental'}
+function status(r){return r.m.sample?'Example':!values(r.m).depth?'Retake':manualComplete(r.m)?'Manual':sandEstimate(r.m)?'Estimate':r.m.frame?.spreader?'Spreader · not proven':r.m.checked?'Field checked':'Photo · experimental'}
 let logShown=60,logTimer;
 function renderLog(){
  objectURLs.forEach(s=>URL.revokeObjectURL(s));objectURLs=[];
