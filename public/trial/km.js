@@ -28,6 +28,26 @@ function kmFixes(id,rows){
  }
  return out
 }
+// Where a stop was whose tests are no longer on the phone, so that the chainages
+// after it stay as they were. plan.gone={station:{lat, lon, acc, chain, keep}}. With
+// `keep` its tests were exported and checked; without, the last one was deleted at a
+// stop with a known chainage, and a new test there takes its place.
+const goneStops=p=>Object.entries(p?.gone||{}).filter(([s,g])=>/^\d+$/.test(s)&&[g?.lat,g?.lon,g?.acc].every(Number.isFinite)).map(([s,g])=>[+s,g]);
+function kmPlaces(p,rows){
+ const out=kmFixes(p.id,rows);
+ for(const [s,g] of goneStops(p))if(g.keep||!out.has(s))out.set(s,g);
+ return out
+}
+// Writes that down in the plan before the tests go. Says whether the plan changed.
+function kmKeep(p,rows,keep){
+ const mine=records.filter(r=>r.m.route?.id===p.id&&!r.m.sample),ids=new Set(rows.map(r=>r.id)),left=kmFixes(p.id,mine.filter(r=>!ids.has(r.id))),was=kmPlaces(p,mine);let changed=false;
+ for(const r of rows){
+  const s=r.m.route;if(s?.id!==p.id||r.m.sample)continue;
+  const g=was.get(s.station);if(!g||p.gone?.[s.station]?.keep||!keep&&(left.has(s.station)||p.km?.marks?.[s.station]==null))continue;
+  (p.gone??={})[s.station]={lat:g.lat,lon:g.lon,acc:g.acc,chain:s.chain,...(keep?{keep:true}:{})};changed=true
+ }
+ return changed
+}
 // {m, how:'mark'|'gps', bend, back, ask} for each stop. A straight line is short on
 // a bend, so a stop is marked when the road turns before or after the way to it. A
 // stop beside road already driven is counted back to that place. Turning round
@@ -77,9 +97,9 @@ function kmStops(km,fixes,stations){
 let kmSeen={};
 function kmRun(p){
  if(!kmKnown(p))return new Map();
- if(kmSeen.rows!==records||kmSeen.km!==p.km){
+ if(kmSeen.rows!==records||kmSeen.km!==p.km||kmSeen.gone!==p.gone){
   const mine=records.filter(r=>r.m.route?.id===p.id&&!r.m.sample);
-  kmSeen={rows:records,km:p.km,id:p.id,run:kmStops(p.km,kmFixes(p.id,mine),mine.map(r=>r.m.route.station))}
+  const at=kmPlaces(p,mine);kmSeen={rows:records,km:p.km,gone:p.gone,id:p.id,run:kmStops(p.km,at,[...at.keys(),...mine.map(r=>r.m.route.station)])}
  }
  return kmSeen.run
 }
@@ -108,7 +128,7 @@ function gpsPlaced(row){
 function wayAsk(row){
  const s=row?.m.route,g=row?.m.gps,p=s&&routeStore.plans.find(x=>x.id===s.id);
  if(!p?.quick||!g||g.shared)return '';
- const here=records.filter(r=>r.m.route?.id===s.id&&!r.m.sample&&r.m.gps&&!r.m.gps.shared),fixes=kmFixes(s.id,here);
+ const here=records.filter(r=>r.m.route?.id===s.id&&!r.m.sample&&r.m.gps&&!r.m.gps.shared),fixes=kmPlaces(p,here);
  if(fixes.size!==2||here.some(r=>r.id!==row.id&&r.m.route.station===s.station))return '';
  const [a,b]=[...fixes.keys()].sort((x,y)=>x-y);if(b!==s.station)return '';
  const f=fixes.get(a),t=fixes.get(b),metres=groundGap(f,t);if(metres<Math.max(20,3*(f.acc+t.acc)))return '';

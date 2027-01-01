@@ -19,7 +19,7 @@ function bendLeg(a,b){
 }
 const middle=(a,b)=>a+turnOf(b,a)/2;
 // The heading of the first side at every stop of one run: {name, sure}.
-function bendStops(id,rows){
+function bendStops(id,rows,gone=[]){
  const stops=new Map();let start='';
  for(const r of rows){
   const s=r.m.route;if(!s||s.id!==id||r.m.sample)continue;
@@ -27,6 +27,8 @@ function bendStops(id,rows){
   if(!stops.has(s.station))stops.set(s.station,{station:s.station,along:s.chain===''||s.chain==null?s.station:+s.chain,spots:new Map()});
   const g=bendFix(r);if(g)stops.get(s.station).spots.set(s.key.slice(s.key.indexOf('-')),g)
  }
+ // Stops whose tests are no longer on the phone still show the way the road runs.
+ for(const [station,g] of gone){const s=stops.get(station);if(s?.spots.size)continue;stops.set(station,{station,along:g.chain===''||g.chain==null?station:+g.chain,spots:new Map([['gone',g]])})}
  // A planned run can go down in chainage. The stops go in the order they are driven.
  const set=[...stops.values()].filter(s=>!(s.station>=(typeof extraBase==='number'?extraBase:Infinity))).sort((a,b)=>a.station-b.station),down=set.length>1&&set.at(-1).along<set[0].along?-1:1;
  const out=new Map(),list=[...stops.values()].sort((a,b)=>down*(a.along-b.along));
@@ -70,7 +72,7 @@ let bendSeen={rows:null,runs:new Map()};
 function bendAt(slot){
  if(!slot?.id||typeof records==='undefined')return null;
  if(bendSeen.rows!==records)bendSeen={rows:records,runs:new Map()};
- if(!bendSeen.runs.has(slot.id))bendSeen.runs.set(slot.id,bendStops(slot.id,records));
+ if(!bendSeen.runs.has(slot.id))bendSeen.runs.set(slot.id,bendStops(slot.id,records,typeof goneStops==='function'?goneStops(routeStore.plans.find(p=>p.id===slot.id)):[]));
  const run=bendSeen.runs.get(slot.id),own=run.get(slot.station);
  if(own)return own;
  // The next stop has no test yet. The road runs on from the last one.

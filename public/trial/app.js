@@ -18,7 +18,7 @@ const now=()=>{let d=new Date();return new Date(d.getTime()-d.getTimezoneOffset(
 const format=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—', cp=o=>JSON.parse(JSON.stringify(o)), show=p=>[(p[0]-view.x)*view.k+cw/2,(p[1]-view.y)*view.k+ch/2],source=p=>[clamp((p[0]-cw/2)/view.k+view.x,0,img.width),clamp((p[1]-ch/2)/view.k+view.y,0,img.height)];
 // Shown on the retake screen and kept with every photo, so a report from site
 // says which version it came from. Change it with every version put online.
-const APP_VERSION='1 Jan, 4';
+const APP_VERSION='1 Jan, 5';
 const persist=(k,v)=>{try{localStorage.setItem('trial:'+k,v)}catch{}},pref=k=>{try{return localStorage.getItem('trial:'+k)||''}catch{return ''}};
 function newState(name,sample){return {name,sample,vol:50,mm:100,manual:[null,null,null,null],tag:null,scale:null,ready:false,gps:null,position:'',lanes:2,centreLane:false,left:false,right:false,mixed:false,weak:[],axes:[],checked:false,mode:'auto',auto:false}}
 function snapshot(){historyStack.push(cp(m));if(historyStack.length>30)historyStack.shift();dirty=true;m.checked=false}
@@ -611,6 +611,8 @@ function deleteTest(r){
   try{
    if(keptRows.has(r.id))return toast('This photo is still being stored. Try again in a moment.');
    const bytes=await photoRead(r.blob);
+   // The chainages after this stop are counted from it.
+   if(r.m.route){const store=cp(routeStore),p=store.plans.find(x=>x.id===r.m.route.id);if(p&&kmKeep(p,[r],false))routeWrite(store)}
    await storeData('delete',r.id);oddAsked.delete(r.id);oddTwins.delete(r.id);
    lastDeleted=bytes?{...r,blob:photoMade(bytes,r.blob.type)}:null;
    if(recordId===r.id){draftClear();homeScreen()}

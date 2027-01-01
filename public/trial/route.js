@@ -397,8 +397,8 @@ function routeArchive(rows){
    ids.get(s.id).push(s.key)
   }
  }
- if(!ids.size)return;
- const store=cp(routeStore);
+ const store=cp(routeStore),kept=typeof kmKeep==='function'&&store.plans.filter(p=>kmKeep(p,rows,true)).length;
+ if(!ids.size&&!kept)return;
  for(const p of store.plans)if(ids.has(p.id))p.archived=[...new Set([...(p.archived||[]),...ids.get(p.id)])];
  routeWrite(store)
 }
@@ -422,7 +422,7 @@ function routeNewer(plans,rows,mine){
  const at=(p,list)=>p.time||list.reduce((t,r)=>r.m.route?.id===p.id&&!r.m.sample?Math.max(t,r.time):t,0);
  return plans.flatMap(p=>{
   const here=routeStore.plans.find(x=>x.id===p.id);if(!here||at(p,rows)<=at(here,mine))return [];
-  const archived=[...new Set([...(here.archived||[]),...(p.archived||[])])];return [{...p,...(archived.length?{archived}:{})}]
+  const archived=[...new Set([...(here.archived||[]),...(p.archived||[])])];return [{...p,...(archived.length?{archived}:{}),...(here.gone||p.gone?{gone:{...here.gone,...p.gone}}:{})}]
  })
 }
 function routeError(e){$('runError').textContent=e.message;$('runError').scrollIntoView?.({block:'nearest'})}
