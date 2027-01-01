@@ -23,7 +23,8 @@ async function verifiedPut(row,retry=false){
  // Another window may have changed this test since it was opened here.
  if(row.id===recordId&&openTime){
   const now=await storeData('get',row.id);
-  if(now&&now.time!==openTime&&!sameSaved(now,row))throw saveError('This test was changed in another window, or after this edit was started. Open it again from Register, then make your change.')
+  if(now&&now.time!==openTime&&!sameSaved(now,row))throw saveError('This test was changed in another window, or after this edit was started. Open it again from Register, then make your change.');
+  await fullerPhoto(now,row)
  }
  if(s){
   if(!routeMatches(row,s))throw saveError('The road or chainage no longer matches the run. Open the unsaved test from the start screen.');
@@ -195,12 +196,21 @@ async function backup(all=null){
  finally{if(b){b.disabled=false;b.textContent='Save backup'}}
 }
 function backupStart(all){modal('Save backup','<p role="status">Preparing backup…</p>');backup(all)}
+// The same test in the file and on the phone: the newer one counts, with the full
+// photo if either of them has it. Nothing to do gives null.
+function restoreOver(old,r){
+ if(keptRows.has(old.id)||old.m.sample)return null;
+ const at=old.m.burst?.capturedAt,same=!!at&&r.m.burst?.capturedAt===at&&r.m.burst.arrived===old.m.burst.arrived;
+ const whole=(row,blob)=>{const {small,...rest}=row;return {...rest,blob,fields:{...row.fields,notes:String(row.fields.notes||'').replace(keptWords,'').trim()}}};
+ if(r.time>old.time)return {was:old,row:same&&r.small&&!old.small&&old.blob?.size?whole(r,old.blob):r};
+ return same&&old.small&&!r.small?{was:old,row:whole(old,r.blob)}:null
+}
 async function restore(file){
  if(!file)return;
  modal('Check backup','<p>Checking every photo and test before importing…</p>');
  try{
- const found=await unpackBackup(file),{rows,profiles,plans}=found,existing=await storeData('getAll'),newRuns=routeImports(plans);
- const ids=new Set(existing.map(r=>r.id)),fresh=rows.filter(r=>!ids.has(r.id));
+ const found=await unpackBackup(file),{rows,profiles,plans}=found,existing=await storeData('getAll'),newRuns=routeImports(plans),newPlans=routeNewer(plans,rows,existing);
+ const here=new Map(existing.map(r=>[r.id,r])),fresh=rows.filter(r=>!here.has(r.id)),newer=rows.map(r=>here.has(r.id)&&restoreOver(here.get(r.id),r)).filter(Boolean);
  const empty=!pref(kitKey),newTools=profiles.list.filter(d=>!toolsDB.list.some(x=>x.id===d.id||x.name.toLowerCase()===d.name.toLowerCase()));
  if(!profiles.list.some(d=>d.id===profiles.active))throw Error();
  // A spreader that clashes with one on this phone must not block the tests.
@@ -210,7 +220,7 @@ async function restore(file){
   if(checkTool(d,others))newTools.splice(i,1);else newTools[i]=d
  }
  if($('mt').textContent!=='Check backup'||!$('modal').open)return;
- confirmM('Restore backup?',fresh.length+' new tests, '+newRuns.length+' road runs and '+(empty?profiles.list:newTools).length+' spreaders. '+(rows.length-fresh.length)+' existing tests skipped. Existing records stay unchanged.'+backupWords(found),'Restore',async()=>{
+ confirmM('Restore backup?',fresh.length+' new tests, '+(newer.length?newer.length+' newer or more complete '+(newer.length===1?'copy':'copies')+' of tests already here, ':'')+(newRuns.length+newPlans.length)+' road runs and '+(empty?profiles.list:newTools).length+' spreaders. '+(rows.length-fresh.length-newer.length)+' existing tests skipped. '+(newer.length||newPlans.length?'The newest copy of each is kept.':'Existing records stay unchanged.')+backupWords(found),'Restore',async()=>{
  if(restoring)return;restoring=true;
  modal('Restoring','<p id="restoreNow2" role="status">Bringing back '+fresh.length+' tests. Keep the app open.</p>');let back=0;
  try{
@@ -220,15 +230,19 @@ async function restore(file){
  for(const r of fresh){
   if(back%5===0&&!await roomSure({blob:{size:8e6}}))throw Error('No room');
   await storeData('add',await photoPack({...r,blob:photoMade(await r.blob.arrayBuffer(),r.blob.type)}));if($('restoreNow2'))$('restoreNow2').textContent='Bringing back test '+ ++back+' of '+fresh.length+'. Keep the app open.'}
- if(newRuns.length)routeWrite({...routeStore,plans:[...routeStore.plans,...newRuns]});
+ for(const {was,row} of newer){
+  if(!await roomSure({blob:{size:8e6}}))throw Error('No room');
+  await storeRow('swap',{...row,blob:photoMade(await row.blob.arrayBuffer(),row.blob.type)},now=>now?.time===was.time&&!now.small===!was.small)
+ }
+ if(newRuns.length||newPlans.length)routeWrite({...routeStore,plans:[...routeStore.plans.map(p=>newPlans.find(x=>x.id===p.id)||p),...newRuns]},false);
  await refreshBook();
  if(!fresh.every(r=>records.some(t=>t.id===r.id&&t.blob.size===r.blob.size)))throw Error();
  persistKit(empty?profiles:{...toolsDB,list:[...toolsDB.list,...newTools],history:[...(toolsDB.history||[]),...(profiles.history||[]).filter(t=>newTools.some(d=>d.id===t.id))]});
- drawTools();stationUpdate();if(!$('log').hidden)renderLog();toast('Restored '+fresh.length+' tests. Existing tests preserved.')
+ drawTools();stationUpdate();if(!$('log').hidden)renderLog();toast('Restored '+fresh.length+' tests. '+(newer.length?newer.length+' brought up to date.':'Existing tests preserved.'))
  }catch{await refreshBook().catch(()=>{});toast('Restore incomplete. Check the register and available storage, then restore again.')}
  finally{restoring=false;if($('mt').textContent==='Restoring'&&$('modal').open)closeM()}
  })
- }catch{modal('Backup could not be verified','<p>No records imported. Select an intact SandPatch backup or Finish day ZIP from this app.</p>')}
+ }catch(e){console.error('Restore',e);modal('Backup could not be verified','<p>No records imported. Select an intact SandPatch backup or Finish day ZIP from this app.</p>')}
 }
 // Sharing on iPhone needs its own tap, after the file has been made.
 const backupKey='sandpatch.backup.at';
@@ -243,7 +257,9 @@ function offerFile(file,ending,title,note,done){
  });
  on('fileSave',()=>{
   const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=name;document.body.append(a);a.click();a.remove();
-  setTimeout(()=>URL.revokeObjectURL(a.href),120000);$('fileMsg').textContent='Check Downloads for the file.';done?.()
+  setTimeout(()=>URL.revokeObjectURL(a.href),120000);$('fileMsg').textContent='Check Downloads for the file.';
+  // A download gives no answer, so only the person can say it is there.
+  if(done&&!$('fileYes')){$('fileMsg').insertAdjacentHTML('afterend','<button class="btn primary full" id="fileYes">It is there</button>');on('fileYes',()=>{$('fileYes').remove();done()})}
  })
 }
 function unbackedCount(){const at=+pref(backupKey)||0;return records.filter(r=>!r.m.sample&&r.time>at).length}

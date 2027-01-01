@@ -45,7 +45,7 @@ async function jobZip(rows,report=()=>{}){
   meta.push({path,record,type:blob.type,size:blob.size})
  }
  // The small first entry identifies the exact subset even after a later capture.
- entries.unshift(['Index.json',new Blob([JSON.stringify({version:1,ids:rows.map(r=>r.id)})])],['SandPatch.xlsx',bookFor(results,listSkips(rows))]);
+ entries.unshift(['Index.json',new Blob([JSON.stringify({version:1,ids:rows.map(r=>r.id)})])],['SandPatch.xlsx',bookFor(results,listSkips(rows),false)]);
  entries.push(['Records.json',new Blob([JSON.stringify(meta)])]);
  return storeZip(entries,report)
 }

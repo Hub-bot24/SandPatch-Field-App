@@ -43,13 +43,13 @@ function bookSheets(rows,skips){
  }
 }
 // The first page: the job, then the texture for each road, direction and path.
-function bookSummary(rows,skips){
+function bookSummary(rows,skips,made=true){
  const tests=rows.filter(r=>r.status!=='Retake'&&Number(r.MTD_mm)>0),one=k=>[...new Set(tests.map(r=>String(r[k]??'').trim()).filter(Boolean))].join(', '),
   // A test with no road, or no stop, belongs to none of the others.
   roads=[...new Set(tests.map(r=>r.road||''))],lost=tests.filter(r=>!r.road).length,placed=tests.filter(r=>r.stop_no||r.chain),
   heads=typeof listSettings==='function'?[...new Set(tests.map(r=>jobKey({fields:r})))].map(k=>listSettings().jobs?.[k]||{}):[],head=k=>[...new Set(heads.map(h=>h[k]).filter(Boolean))].join(', '),
   days=[...new Set(tests.map(r=>String(r.date||'').slice(0,10)).filter(Boolean))].sort().map(d=>d.split('-').reverse().join('/')),stops=new Set(placed.map(r=>[r.road,r.project,r.lot,r.stop_no,r.chain].join('|'))).size;
- const about=[['Customer',head('customer')],['Contract / job no.',head('job')],['Project',one('project')],['Road',one('road')+(lost&&roads.length>1?', and '+lost+(lost===1?' test':' tests')+' with no road name':'')],['Lot',one('lot')],['Date tested',days.length>2?days[0]+' to '+days.at(-1):days.join(', ')],['Tested by',one('tester')],['Existing surface',one('surface')],['Existing stone',one('existing_stone_mm')&&one('existing_stone_mm')+' mm'],['Proposed stone',head('proposed')&&head('proposed')+' mm'],['Sand volume',one('volume_mL')&&one('volume_mL')+' mL'],['File made',new Date().toLocaleString('en-AU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'numeric',minute:'2-digit'})],['Patches tested',tests.length+(stops>1?' at '+stops+' stops':'')]].filter(x=>x[1]);
+ const about=[['Customer',head('customer')],['Contract / job no.',head('job')],['Project',one('project')],['Road',one('road')+(lost&&roads.length>1?', and '+lost+(lost===1?' test':' tests')+' with no road name':'')],['Lot',one('lot')],['Date tested',days.length>2?days[0]+' to '+days.at(-1):days.join(', ')],['Tested by',one('tester')],['Existing surface',one('surface')],['Existing stone',one('existing_stone_mm')&&one('existing_stone_mm')+' mm'],['Proposed stone',head('proposed')&&head('proposed')+' mm'],['Sand volume',one('volume_mL')&&one('volume_mL')+' mL'],['File made',made&&new Date().toLocaleString('en-AU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'numeric',minute:'2-digit'})],['Patches tested',tests.length+(stops>1?' at '+stops+' stops':'')]].filter(x=>x[1]);
  const groups=new Map();
  for(const r of tests){const k=[r.road||'No road name',r.lane_name||r.direction||'',r.position||'No position'],id=JSON.stringify(k);if(!groups.has(id))groups.set(id,{k,d:[]});groups.get(id).d.push(+r.MTD_mm)}
  const line=(k,d)=>[...k,d.length,d.reduce((a,b)=>a+b,0)/d.length,Math.min(...d),Math.max(...d)];
@@ -64,7 +64,7 @@ function bookSummary(rows,skips){
   'Texture depth = 4,000 × volume (mL) ÷ (π × mean diameter²).'].filter(Boolean);
  return {about,open,notes,lines:[...groups.values()].map(g=>line(g.k,g.d)),totals:roads.map(road=>line([road||'No road name','All tests',''],tests.filter(r=>(r.road||'')===road).map(r=>+r.MTD_mm)))}
 }
-function bookFor(rows,skips=[]){
+function bookFor(rows,skips=[],made=true){
  const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main',rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
  const xml=x=>String(x).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
  const col=i=>i>=26?col(Math.floor(i/26)-1)+col(i%26):String.fromCharCode(65+i);
@@ -96,7 +96,7 @@ function bookFor(rows,skips=[]){
   '<printOptions horizontalCentered="1"/><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="'+(wide?'landscape':'portrait')+'" fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>&amp;L&amp;8Sand patch test results&amp;C&amp;8&amp;A&amp;R&amp;8Page &amp;P of &amp;N</oddFooter></headerFooter></worksheet>';
  const defined=[],note={'Test results':'One line for each patch, in the order tested. More columns to the right: site, GPS, spreader, notes and test ID.','Equipment':'The spreader used, with its sizes on that day. The test numbers are those on the sheet Test results.','Capture checks':'How each photo was measured, and the checks it passed.','Retakes':'Photos that gave no reading. They are not in the results.','Not tested':'Planned spots with no test, and why.'};
  {
-  const {about,open,notes,lines,totals}=bookSummary(rows,skips),W=[26,14,24,10,14,14,14],data=[],merges=[];let n=2;
+  const {about,open,notes,lines,totals}=bookSummary(rows,skips,made),W=[26,14,24,10,14,14,14],data=[],merges=[];let n=2;
   const add=(height,cells)=>{data.push(row(n,height,cells));n++},span=(from,to)=>merges.push(col(from)+n+':'+col(to)+n),fill=(from,to,s)=>Array.from({length:to-from+1},(_,i)=>cell(col(from+i)+n,'',s)).join('');
   span(0,6);add(30,cell('A'+n,'Sand patch test results',style(1,0,0,'General','left',0)));
   span(0,6);add(18,cell('A'+n,'Pavement surface texture depth',style(4,0,0,'General','left',0)));n++;
@@ -144,7 +144,7 @@ function syncExcel(){
  $('dbState').textContent=!live.length?'No saved tests on this device.':live.length-keptUnsafe()+' saved · '+(keptUnsafe()?keptUnsafe()+' NOT stored · ':'')+(unbackedCount()?unbackedCount()+' not backed up':'All backed up');
  if(live.length)protectStorage();fieldStatus();
 }
-async function refreshBook(){records=(await allRows()).sort((a,b)=>b.time-a.time);syncExcel()}
+async function refreshBook(){records=(await allRows(true)).sort((a,b)=>b.time-a.time);syncExcel()}
 // One road at a time, unless there is only one. The road worked on last is first.
 async function excelPick(){
  if(!workbook)return;

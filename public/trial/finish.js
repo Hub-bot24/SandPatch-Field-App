@@ -3,6 +3,9 @@
 // app can restore. The photos are the backup's photos too, so nothing is in the
 // file twice. Records on the phone are never removed or changed here.
 const dayKey='sandpatch.day.at',dayAskKey='sandpatch.day.asked',dayBackup='SandPatch backup.json';
+// What the last file held: the tests from a time on, and by name those that went in
+// without their photo, or in a part that failed its check. Those go in again.
+const dayLastKey='sandpatch.day.last',dayLast=()=>{try{const v=JSON.parse(pref(dayLastKey)||'null');return {from:Number.isFinite(v?.from)?v.from:null,left:Array.isArray(v?.left)?v.left:[]}}catch{return {from:null,left:[]}}};
 const dayAt=()=>+pref(dayKey)||0,dayOf=t=>new Date(t).toDateString();
 const dayName=t=>new Date(t).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'});
 const dayCount=(n,word)=>n+' '+word+(n===1?'':'s');
@@ -84,14 +87,14 @@ async function finishDay(){
   if(gpsWaits.size){phase('Waiting for GPS on the last patch…');await Promise.race([Promise.all([...gpsWaits].map(s=>s.promise)),new Promise(r=>setTimeout(r,6000))]);for(const s of [...gpsWaits])s.finish();await new Promise(r=>setTimeout(r,500))}
   const stops=new Map(records.filter(r=>r.m.route&&!r.m.gps&&!r.m.sample).map(r=>[r.m.route.id+'|'+r.m.route.station,r.m.route]));
   for(const s of stops.values())await gpsShare(s);
-  const at=Date.now(),all=await allRows(),mine=all.filter(r=>!r.m.sample),fresh=mine.filter(r=>r.time>dayAt());
+  const at=Date.now(),all=await allRows(),mine=all.filter(r=>!r.m.sample),before=dayAt(),held=dayLast(),again=new Set(held.left),fresh=mine.filter(r=>r.time>before);
   if(!mine.length){phase('No saved tests yet.');box.querySelector('progress').hidden=true;return}
   // Nothing new: make the last day's file again, in case it was lost.
-  const last=dayOf(Math.max(...mine.map(r=>r.time))),rows=(fresh.length?fresh:mine.filter(r=>dayOf(r.time)===last)).sort(jobSort);
+  const last=dayOf(Math.max(...mine.map(r=>r.time))),rows=(fresh.length?mine.filter(r=>r.time>before||again.has(r.id)):mine.filter(r=>dayOf(r.time)===last||held.from!==null&&r.time>held.from||again.has(r.id))).sort(jobSort);
   const saved=await formStore().catch(()=>null);phase('Filling your Excel form…');
   const {forms,failed}=await dayForms(rows,all,saved),parts=jobParts(rows),roads=[...new Set(rows.map(r=>r.fields.road).filter(Boolean))];
   const stem=now().replace(/:/g,'-')+'-'+(roads.length===1?jobSlug(roads[0])||'Road':roads.length+'-roads');
-  let unsafe=false;
+  let unsafe=false;const left=new Set();
   const step=async i=>{
    const label=parts.length>1?' '+(i+1)+' of '+parts.length:'';
    box.innerHTML='<p id="dayPhase" role="status"></p><progress max="100" value="0"></progress>';phase('Adding photos'+(label?', part'+label:'')+'…');
@@ -101,6 +104,7 @@ async function finishDay(){
    let good=true;try{const seen=await unpackDay(zip);good=seen.rows.length===parts[i].length&&seen.damaged.length===lost.length}catch(e){console.error(e);good=false}
    if(!active())return;
    if(!good||lost.length)unsafe=true;
+   for(const r of good?lost:parts[i])left.add(r.id);
    const line=(ok,html)=>'<li class="'+(ok?'good':'warn')+'">'+html+'</li>';
    dayOffer(box,zip,stem+(parts.length>1?'-part'+(i+1)+'of'+parts.length:'')+'.zip',
     '<ul class="dayList">'+(i?'':(!saved?line(0,'Your Excel form is not chosen yet, so it is left out.<br><button class="textBtn" id="dayForm">Choose my form</button><input type="file" id="dayFormFile" hidden><span id="dayFormError" class="fieldWarn" role="alert"></span>'):(forms.length?line(1,'Your Excel form, filled: '+esc(forms.map(f=>f[0].slice(13,-5)).join(', '))):'')+failed.map(f=>line(0,esc(f))).join('')))+
@@ -109,7 +113,7 @@ async function finishDay(){
     (keptDraft?line(0,keptDrafts.length===1?'1 unsaved test is not in this file. Open it from the start screen.':keptDrafts.length+' unsaved tests are not in this file. Open them from the start screen.'):'')+'</ul>',
     parts.length>1?'Save part'+label:'Save the day',()=>{
      if(i+1<parts.length)return step(i+1).catch(fail);
-     persist(dayKey,String(at));if(!unsafe)persist(backupKey,String(Math.max(at,+pref(backupKey)||0)));syncExcel();refusedTidy(at-3*864e5).catch(()=>{});
+     persist(dayLastKey,JSON.stringify({from:fresh.length?before:held.from,left:[...left]}));persist(dayKey,String(at));if(!unsafe)persist(backupKey,String(Math.max(at,+pref(backupKey)||0)));syncExcel();refusedTidy(at-3*864e5).catch(()=>{});
      box.innerHTML='<p><b>'+dayCount(rows.length,'test')+' handed over.</b></p><p>The phone cannot see whether the file arrived, so check it is where you put it. Your tests also stay on this phone.</p><button class="btn primary full" id="dayDone">Done</button>';on('dayDone',closeM)
     });
    if($('dayForm')){
@@ -123,7 +127,7 @@ async function finishDay(){
   await step(0).catch(fail)
  }catch(e){
   if(!active())return;
-  console.error(e);box.innerHTML='<p class="fieldWarn" role="alert">Cannot read saved tests. Close SandPatch, open it again and retry.</p>'
+  console.error(e);box.innerHTML='<p class="fieldWarn" role="alert">'+(keptRows.size?'Cannot read the saved tests just now, so no file was made. Keep SandPatch open, as a test is still waiting to be stored, and try again in a minute.':'Cannot read saved tests. Close SandPatch, open it again and retry.')+'</p>'
  }
 }
 // iPhone only opens its share sheet straight from a tap, so the file is made first.

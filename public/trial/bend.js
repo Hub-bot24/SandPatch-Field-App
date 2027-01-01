@@ -27,7 +27,9 @@ function bendStops(id,rows){
   if(!stops.has(s.station))stops.set(s.station,{station:s.station,along:s.chain===''||s.chain==null?s.station:+s.chain,spots:new Map()});
   const g=bendFix(r);if(g)stops.get(s.station).spots.set(s.key.slice(s.key.indexOf('-')),g)
  }
- const out=new Map(),list=[...stops.values()].sort((a,b)=>a.along-b.along);
+ // A planned run can go down in chainage. The stops go in the order they are driven.
+ const set=[...stops.values()].filter(s=>!(s.station>=(typeof extraBase==='number'?extraBase:Infinity))).sort((a,b)=>a.station-b.station),down=set.length>1&&set.at(-1).along<set[0].along?-1:1;
+ const out=new Map(),list=[...stops.values()].sort((a,b)=>down*(a.along-b.along));
  if(!bendNames.includes(start))return out;
  // Stops far enough apart for their GPS to show a direction, within about 14 degrees.
  const marks=[];

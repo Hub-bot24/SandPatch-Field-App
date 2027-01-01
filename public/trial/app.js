@@ -18,7 +18,7 @@ const now=()=>{let d=new Date();return new Date(d.getTime()-d.getTimezoneOffset(
 const format=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—', cp=o=>JSON.parse(JSON.stringify(o)), show=p=>[(p[0]-view.x)*view.k+cw/2,(p[1]-view.y)*view.k+ch/2],source=p=>[clamp((p[0]-cw/2)/view.k+view.x,0,img.width),clamp((p[1]-ch/2)/view.k+view.y,0,img.height)];
 // Shown on the retake screen and kept with every photo, so a report from site
 // says which version it came from. Change it with every version put online.
-const APP_VERSION='1 Jan, 3';
+const APP_VERSION='1 Jan, 4';
 const persist=(k,v)=>{try{localStorage.setItem('trial:'+k,v)}catch{}},pref=k=>{try{return localStorage.getItem('trial:'+k)||''}catch{return ''}};
 function newState(name,sample){return {name,sample,vol:50,mm:100,manual:[null,null,null,null],tag:null,scale:null,ready:false,gps:null,position:'',lanes:2,centreLane:false,left:false,right:false,mixed:false,weak:[],axes:[],checked:false,mode:'auto',auto:false}}
 function snapshot(){historyStack.push(cp(m));if(historyStack.length>30)historyStack.shift();dirty=true;m.checked=false}
@@ -262,9 +262,11 @@ const texture1=d=>d?(Math.round(+(d*10).toFixed(6))/10).toFixed(1):'';
 let stoneAt='',stoneUnnamed={value:'',used:false};
 const stoneKeyOf=f=>{const [project,road]=['project','road'].map(k=>String(f[k]??'').trim().replace(/\s+/g,' ').toLowerCase());return road?JSON.stringify([project,road]):''};
 const stoneKey=()=>stoneKeyOf({project:$('project').value,road:$('road').value});
-function stoneRoads(){try{return JSON.parse(pref(stonePref))||{}}catch{return {}}}
+// Kept here while the phone is too full to write the setting down.
+let stoneHeld=null;
+function stoneRoads(){if(stoneHeld)return stoneHeld;try{return JSON.parse(pref(stonePref))||{}}catch{return {}}}
 function stoneKeep(key,value,last){
- const all=stoneRoads();all[key]={value,last:last??all[key]?.last??''};persist(stonePref,JSON.stringify(all))
+ const all=stoneRoads();all[key]={value,last:last??all[key]?.last??''};const text=JSON.stringify(all);persist(stonePref,text);stoneHeld=pref(stonePref)===text?null:all
 }
 // A restored backup has the tests but not the setting, so fall back to the newest test.
 function stoneDefault(key){
@@ -634,7 +636,7 @@ function paintDeleted(){
 }
 async function openLog(){
  $('work').hidden=true;$('log').hidden=false;$('register').classList.add('on');$('analyse').classList.remove('on');$('query').value='';window.scrollTo(0,0);
- try{records=(await allRows()).sort((a,b)=>b.time-a.time);syncExcel();logShown=60;renderLog()}catch{$('rows').textContent='Browser storage unavailable. Check privacy and storage settings.'}
+ try{records=(await allRows(true)).sort((a,b)=>b.time-a.time);syncExcel();logShown=60;renderLog()}catch{$('rows').textContent='Browser storage unavailable. Check privacy and storage settings.'}
 }
 on('register',openLog);$('query').oninput=()=>{clearTimeout(logTimer);logTimer=setTimeout(()=>{logShown=60;renderLog()},180)};
 function dataRow(r){
@@ -644,7 +646,9 @@ function dataRow(r){
 on('csv',()=>{
  const rows=filtered().filter(r=>!r.m.sample&&values(r.m).depth),checks=checkColumn(rows),arr=rows.map(r=>({...dataRow(r),please_check:checks.get(r.id)||''}));if(!arr.length)return;
  const cell=x=>{let s=String(x??'');if(/^[\s]*[=+@-]/.test(s)&&!Number.isFinite(Number(s)))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
- let csv=[Object.keys(arr[0]),...arr.map(Object.values)].map(row=>row.map(cell).join(',')).join('\r\n');
+ // A test outside a run has fewer columns than one in it: each value goes by its name.
+ const heads=[...new Set(arr.flatMap(Object.keys))];
+ let csv=[heads,...arr.map(r=>heads.map(k=>r[k]))].map(row=>row.map(cell).join(',')).join('\r\n');
  offerFile(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}),'.csv','CSV ready',arr.length+' readings.')
 });
 async function report(r,url){

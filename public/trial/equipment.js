@@ -71,12 +71,14 @@ function drawTools(){
 }
 function applyTool(t){
  if(!m||m.sample||recordId||busy)return;
+ // The size was read with the other spreader as the scale, so it does not carry over.
+ if(values(m).depth&&!values(m).hand&&m.tool&&Object.keys(dimensions).some(k=>(m.tool[k]??null)!==(t[k]??null)))return 'This photo was measured with '+m.tool.name+', so this test keeps it. Take the photo again for the new one.';
  snapshot();m.tool=cp(t);m.vol=t.vol;$('volume').value=t.vol;update()
 }
 function chooseTool(t,apply){
  try{persistKit({...toolsDB,active:t.id})}catch(e){$('toolError').textContent=e.message;return}
- if(apply)applyTool(t);
- drawTools();closeM();toast(t.name+(apply?' applied to this test and new tests.':' selected for new tests.'))
+ const kept=apply&&applyTool(t);
+ drawTools();closeM();toast(kept||t.name+(apply?' applied to this test and new tests.':' selected for new tests.'))
 }
 function toolSummary(t){
  return '<div class="toolSummary"><b>'+esc(toolText(t))+'</b><p>'+esc(dimsText(t))+'</p>'+(t?.note?'<p>'+esc(t.note)+'</p>':'')+'</div>'
@@ -120,8 +122,8 @@ function toolForm(source,apply){
  }
  try{persistKit(revise(toolsDB,data))}
  catch(err){$('toolError').textContent=err.message;return}
- if(apply)applyTool(currentTool());
- closeM();drawTools();toast(data.name+' saved on this device.')
+ const kept=apply&&applyTool(currentTool());
+ closeM();drawTools();toast(kept||data.name+' saved on this device.')
  }
 }
 function seeTool(){

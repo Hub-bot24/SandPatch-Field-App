@@ -97,7 +97,8 @@ const cloudSkipped=r=>Date.now()-(cloudSkip.get(r.id)||0)<6e5;
 async function cloudSendPhoto(r){
  const row=await cloudRow(r.id),e=cloudDone.get(r.id);if(!row?.blob||!e)return void cloudSkip.set(r.id,Date.now());
  // The full photo of a test that was brought back is in Drive already.
- if(row.small&&e.full)return cloudMark(r.id,{photo:1});
+ // Unless the other phone has not sent it yet: then it is not backed up.
+ if(row.small&&e.full)return cloudHeld.has(e.full.sha.slice(0,32))?cloudMark(r.id,{photo:1}):void cloudSkip.set(r.id,Date.now());
  let bytes;try{bytes=new Uint8Array(await within(row.blob.arrayBuffer(),15000))}catch(x){console.error(x);return void cloudSkip.set(r.id,Date.now())}
  const sha=await cloudHex(bytes),type=row.blob.type||'image/jpeg';
  // The photo changed since its readings went: they go again first.
@@ -150,7 +151,7 @@ async function cloudCheck(){
  for(const e of [...cloudDone.values()]){
   const here=tests.has(e.id),photo=!!e.sha&&cloudHeld.has((e.full?.sha||e.sha).slice(0,32));
   if(e.print&&!here)await cloudMark(e.id,{print:'',photo:0});
-  else if(!!e.photo!==photo)await cloudMark(e.id,{photo:photo?1:0})
+  else if(!!e.photo!==photo||photo&&e.lost)await cloudMark(e.id,{photo:photo?1:0,lost:0})
  }
  persist(cloudCheckKey,String(began));return {tests,photos}
 }
@@ -212,7 +213,7 @@ async function cloudFind(){
 const cloudText=data=>new TextDecoder().decode(cloudBytes(data));
 async function cloudApply(text){
  const s=JSON.parse(text),plans=routeImports(s.plans);
- if(plans.length)routeWrite({...routeStore,plans:[...routeStore.plans,...plans],active:routeStore.active||(plans.some(p=>p.id===s.active)?s.active:'')});
+ if(plans.length)routeWrite({...routeStore,plans:[...routeStore.plans,...plans],active:routeStore.active||(plans.some(p=>p.id===s.active)?s.active:'')},false);
  if(!pref(kitKey)&&s.profiles.list.some(t=>t.id===s.profiles.active)&&s.profiles.list.every(t=>typeof t.id==='string'&&!checkTool(t,s.profiles.list)))persistKit(s.profiles);
  else for(const t of s.profiles.list)if(typeof t.id==='string'&&!toolsDB.list.some(x=>x.id===t.id)&&!checkTool(t,toolsDB.list))persistKit({...toolsDB,list:[...toolsDB.list,t]});
  if(s.list&&!pref(listPref))persist(listPref,s.list);
@@ -259,8 +260,8 @@ async function cloudFillPhoto(){
   if(await cloudHex(bytes)!==full.sha)throw Error('Photo arrived damaged');
   const now=await storeData('get',id);
   if(now?.small){
-   const {small,...whole}=now,copy=await storeRow('swap',{...whole,blob:photoMade(bytes.buffer,full.type)},was=>was?.time===now.time&&was.small);
-   records=records.map(r=>r.id===id?copy:r);await cloudMark(id,{print:cloudPrint(copy),photo:1})
+   const {small,...whole}=now,notes=String(now.fields.notes||'').replace(keptWords,'').trim(),said=notes!==(now.fields.notes||''),copy=await storeRow('swap',{...whole,fields:{...now.fields,notes},blob:photoMade(bytes.buffer,full.type)},was=>was?.time===now.time&&was.small);
+   records=records.map(r=>r.id===id?copy:r);await cloudMark(id,{print:said?'':cloudPrint(copy),photo:1})
   }
  }else await cloudMark(id,{lost:1});
  cloudBack?.photos.shift();if(cloudBack&&!cloudBack.photos.length)cloudBack=null

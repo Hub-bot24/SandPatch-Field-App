@@ -43,7 +43,7 @@ function checkPlan(p){
   if(Math.ceil((s.lo-low)/p.step)>Math.floor((s.hi-low)/p.step))throw Error('No test point falls in this shoulder section.')
  }
  if(p.skipped!==undefined&&(!p.skipped||typeof p.skipped!=='object'||Array.isArray(p.skipped)||Object.entries(p.skipped).some(([k,v])=>!routeKeyShape.test(k)||typeof v!=='string')))throw Error('Check skipped positions.');
- if(p.km!==undefined&&(!p.km||![1,-1].includes(p.km.dir)||!p.km.marks||Object.values(p.km.marks).some(v=>!Number.isFinite(v))||p.km.turns!==undefined&&(!p.km.turns||Object.values(p.km.turns).some(v=>v!==1&&v!==-1))))throw Error('Check the known chainage.');
+ if(p.km!==undefined&&(!p.km||![1,-1].includes(p.km.dir)||!p.km.marks||Object.values(p.km.marks).some(v=>!Number.isFinite(v))||p.km.turns!==undefined&&(!p.km.turns||Object.values(p.km.turns).some(v=>v!==1&&v!==-1))||p.km.ways!==undefined&&(!p.km.ways||Object.values(p.km.ways).some(v=>v!==1&&v!==-1))))throw Error('Check the known chainage.');
  if(p.pick&&!routeKeyShape.test(p.pick))throw Error('Check the next position.');
  return p
 }
@@ -280,7 +280,10 @@ try{
  }
 }catch{routeFailed=true;routeStore={plans:[],active:''}}
 function routeActive(){return routeStore.plans.find(p=>p.id===routeStore.active)}
-function routeWrite(store){
+// A changed plan carries the time of the change, so that the newer of two backups
+// can be told from the older one. Plans from a file keep the time they came with.
+function routeWrite(store,stamp=true){
+ if(stamp)for(const p of store.plans){const {time:a,...was}=routeStore.plans.find(x=>x.id===p.id)||{},{time:b,...now}=p;if(JSON.stringify(was)!==JSON.stringify(now))p.time=Date.now()}
  if(routeFailed||pref(routeKey)!==routeRaw)throw Error('Run settings changed. Reopen SandPatch before continuing.');
  const json=JSON.stringify(store);persist(routeKey,json);
  if(pref(routeKey)!==json)throw Error('Could not save the run. Check device storage.');
@@ -412,6 +415,15 @@ function routeImports(plans){
   if(!ids.has(p.id)){fresh.push(p);ids.add(p.id)}
  }
  return fresh
+}
+// Plans in a backup that are newer than the same plan here. One from an older
+// version has no time of its own, so its newest test speaks for it.
+function routeNewer(plans,rows,mine){
+ const at=(p,list)=>p.time||list.reduce((t,r)=>r.m.route?.id===p.id&&!r.m.sample?Math.max(t,r.time):t,0);
+ return plans.flatMap(p=>{
+  const here=routeStore.plans.find(x=>x.id===p.id);if(!here||at(p,rows)<=at(here,mine))return [];
+  const archived=[...new Set([...(here.archived||[]),...(p.archived||[])])];return [{...p,...(archived.length?{archived}:{})}]
+ })
 }
 function routeError(e){$('runError').textContent=e.message;$('runError').scrollIntoView?.({block:'nearest'})}
 function routeUse(plan){
@@ -895,7 +907,7 @@ function changeSheet(done){
    const change=slot&&plan();
    if(change)routeEdit(q=>{for(const k of ['sections','extra'])if(change.next[k])q[k]=change.next[k]});
    if(stone!==was){const key=p?stoneKeyOf(p):stoneKey();if(key)stoneKeep(key,stone,'');else stoneUnnamed={value:stone,used:false}}
-   closeM();if(!recordId)stoneShow();done()
+   closeM();if(!recordId)stoneShow();done();if(stoneHeld)toast('The phone is full, so this stone size is only kept until the app is closed. Free some space.')
   }catch(e){routeError(e)}
  })
 }

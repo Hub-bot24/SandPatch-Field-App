@@ -209,7 +209,7 @@ function aboutMiddle(t){
  return out
 }
 // Limits set on simulated seals, then checked on patches they were not set on.
-const edgeLimits={cloth:{straight:.3,straightest:.2,strewn:.4,dent:.075,dark:.09,deepest:.215,deep:.105,straightDeep:.41,unlike:1.6,ragged:[7,-4],torn:[8,2.5],hides:{full:.024,bare:.02,deep:.125,bulge:.13}},linear:true,burnt:1,split:.45,contrast:.3,pale:.25,unseen:.3,grain:.045,rougher:1.35,rough:.065,bump:.2,dent:.1,alike:.55,weakRays:14,gap:24,past:1.015,eighth:9,fewer:27,even:.03,softRays:45,softEven:.034,uneven:.12,sky:.45,blue:.6,dull:.22,dullest:.06,lift:1.5,drop:.55,strip:24,strips:[.3,2.2,8],smooth:.4,plainer:.5,bulge:.12};
+const edgeLimits={cloth:{straight:.3,straightest:.2,strewn:.4,dent:.075,dark:.09,deepest:.215,deep:.105,straightDeep:.41,unlike:1.6,ragged:[7,-4],torn:[8,2.5],hides:{full:.024,bare:.02,deep:.125,bulge:.13,wide:.045,deepest:.18,sure:-1.5}},linear:true,burnt:1,split:.45,contrast:.3,pale:.25,unseen:.3,grain:.045,rougher:1.35,rough:.065,bump:.2,dent:.1,alike:.55,weakRays:14,gap:24,past:1.015,eighth:9,fewer:27,even:.03,softRays:45,softEven:.034,uneven:.12,sky:.45,blue:.6,dull:.22,dullest:.06,lift:1.5,drop:.55,strip:24,strips:[.3,2.2,8],smooth:.4,plainer:.5,bulge:.12};
 // Average change between points 2 mm apart in a band around the traced edge.
 // Stone is grainy and sand is smooth, even when the sand is in shade.
 function edgeGrain(rect,N,t,from,to){
@@ -286,8 +286,9 @@ function cleanCut(t,cover,rect,N){
   for(let k=12;k<76;k++){let step=-6*Math.abs(k-44);for(let i=1;i<=10;i++)step+=v[k-i]-v[k+i-1];if(step>best){best=step;at=e-44+k}}
   return at/2
  });
- return [15,21].map(wide=>{
-  const h=wide>>1;let most=-99;
+ t.rim={edge,clean:[]};
+ return [15,21].map((wide,w)=>{
+  const h=wide>>1,each=t.rim.clean[w]=Array(n).fill(-99);let most=-99;
   for(let j=0;j<n;j++){
    const y=Array.from({length:wide},(_,k)=>edge[(j+k-h+n)%n]);const seen=y.map(v=>v===null?0:1);if(seen.reduce((a,b)=>a+b)<.6*wide)continue;
    let weight=seen,off=y;
@@ -298,7 +299,7 @@ function cleanCut(t,cover,rect,N){
     off=y.map((v,k)=>{const x=(k-h)/h;return v-fit[0]-fit[1]*x-fit[2]*x*x});weight=off.map((r,k)=>seen[k]/Math.max(1,Math.abs(r)/.4))
    }
    const like=(r,s)=>Math.exp(-r*r/2/s/s)/s;
-   most=Math.max(most,off.reduce((sum,r,k)=>sum+seen[k]*Math.log((.96*like(r,.35)+.006)/(.9*like(r,1.7)+.015)),0))
+   each[j]=off.reduce((sum,r,k)=>sum+seen[k]*Math.log((.96*like(r,.35)+.006)/(.9*like(r,1.7)+.015)),0);most=Math.max(most,each[j])
   }
   return most
  })
@@ -323,6 +324,9 @@ function clothShows(t,rect,N,dim,flat,least,torn){
  const n=t.radius.length,even=evenRays(t,3),{off,oval}=ovalThrough(t,even,.035,.08,.45*n,8);if(!off)return least<L.straight;
  // How much wider the patch is if something does lie in its dents.
  const size=even.reduce((a,b)=>a+b);t.full=oval.reduce((sum,v,j)=>sum+Math.max(v,even[j]),0)/size-1;
+ // A cover over a third of the edge pulls that oval in with it. The sides it leaves
+ // free still reach as far as the patch did.
+ t.most=Math.max(t.full,[...even].sort((a,b)=>a-b)[Math.floor(.7*n)]*n/size-1);
  // And how much smaller without what bulges out, as white paper does.
  t.bare=1-oval.reduce((sum,v,j)=>sum+Math.min(v,even[j]),0)/size;
  const out=off.map((v,j)=>t.skip[j]?0:v);
@@ -379,6 +383,19 @@ function clothShows(t,rect,N,dim,flat,least,torn){
  // A mat, a towel or a hand can have a ragged side and the road's own tone. What a
  // dent could hide, or a bulge add, is never left out of the size in silence.
  const most=L.hides;t.strange=t.full>most.full||t.bare>most.bare||Math.min(...out)<-most.deep||Math.max(...out)>most.bulge;
+ // A dent of middling size does not count where the trained check finds nothing lying
+ // in it: then it is the patch's own.
+ if(t.strange&&t.full<most.wide&&t.bare<=most.bare&&Math.max(...out)<=most.bulge){
+  let own=true;
+  for(let a=0;a<n&&own;a++){
+   if(out[a]>=-.02||out[(a-1+n)%n]<-.02)continue;
+   let b=a;while(out[(b+1)%n]<-.02&&b-a<n/2)b++;
+   const deep=-Math.min(...Array.from({length:b-a+1},(_,k)=>out[(a+k)%n]));if(deep<.06)continue;
+   const signs=deep<most.deepest?dentSigns(t,rect,N,at,{even,oval,out},a,b,deep):null;
+   own=!!signs&&lying(signs)<most.sure
+  }
+  if(own)t.strange=false
+ }
  // Every dent by itself: the deepest can be the patch's own.
  for(let a=0;a<n;a++){
   if(out[a]>=-.025||out[(a-1+n)%n]<-.025)continue;
@@ -387,6 +404,57 @@ function clothShows(t,rect,N,dim,flat,least,torn){
  }
  return false
 }
+// What tells a dent of the patch from one where something lies over the edge: the
+// ground in it against the road beside the patch in the same light (change in light
+// over 1 to 12 mm, colour, brightness), also measured against how much that road
+// varies by itself, and how sharp and how ragged the sand ends there.
+function dentSigns(t,rect,N,at,{even,oval,out},a,b,deep){
+ const n=t.radius.length,steps=[2,4,8,14,24],rays=Array.from({length:b-a+1},(_,k)=>(a+k)%n),ring=[];
+ for(let k=b+4;k<a+n-4;k++){const j=k%n;if(!t.skip[j]&&out[j]>-.02)ring.push(j)}
+ const inside=rays.map(j=>[j,even[j]+6,Math.max(oval[j],even[j]+24)]);let dark=0,count=0;
+ for(const [j,from,to] of inside)for(let r=from;r<to;r+=4){const v=at(j,r);if(v){dark+=v[2]>.3;count++}}
+ const lit=dark>count/2;
+ const look=(rays,any)=>{
+  const same=v=>v&&(any||v[2]>.3===lit),change=steps.map(()=>[0,0]),light=[],colour=[];
+  for(const [j,from,to] of rays)for(let r=from;r<to;r+=2){
+   const v=at(j,r);if(!same(v))continue;light.push(Math.log2(v[0]+.01));colour.push(v[1]);
+   steps.forEach((d,k)=>{const w=r+d<to?at(j,r+d):null;if(same(w)){change[k][0]+=Math.abs(v[0]-w[0])/(v[0]+w[0]+.03);change[k][1]++}})
+  }
+  if(light.length<60)return null;
+  light.sort((a,b)=>a-b);colour.sort((a,b)=>a-b);
+  const part=(v,f)=>v[Math.floor(f*(v.length-1))],g=change.map(([v,c])=>c>20?Math.log(v/c+.001):NaN),mid=part(light,.5);
+  return [g[0],g[1]-g[0],g[2]-g[1],g[3]-g[2],g[4]-g[3],10*part(colour,.5),mid,part(light,.95)-mid,mid-part(light,.05),Math.log(part(colour,.9)-part(colour,.1)+.01)]
+ };
+ const near=look(inside)||look(inside,true),beside=ring.map(j=>[j,even[j]+6,even[j]+38]),by=look(beside)||look(beside,true);
+ const band=(rays,past)=>look(rays.map(j=>[j,Math.max(even[j],past?oval[j]:0)+6,Math.max(oval[j],even[j])+56]));
+ const here=band(rays),behind=band(rays,true)||here,wide=clamp(rays.length,12,30),road=[];
+ for(let q=0;q+wide<=ring.length;q+=wide>>1){const v=band(ring.slice(q,q+wide));if(v)road.push(v)}
+ if(!near||!by||!here||road.length<2)return null;
+ const usual=[.08,.05,.05,.05,.07,.12,.2,.12,.12,.15],num=(v,low,high)=>Number.isFinite(v)?clamp(v,low,high):0;
+ const middle=usual.map((_,k)=>{const v=road.map(r=>r[k]).filter(Number.isFinite);return v.length?med(v):NaN});
+ const spread=usual.map((u,k)=>{const v=road.map(r=>r[k]).filter(Number.isFinite),mean=v.reduce((a,b)=>a+b,0)/v.length;return Math.sqrt(v.reduce((a,b)=>a+(b-mean)**2,0)/v.length+u*u)});
+ const apart=here.map((v,k)=>v-middle[k]),far=apart.map((v,k)=>num(v/spread[k],-6,6));
+ // How sharp the edge is: its steepest mm against the whole step from sand to road.
+ const grey=(j,r)=>{
+  const a=j*2*Math.PI/n,X=t.center[0]+r*Math.cos(a),Y=t.center[1]+r*Math.sin(a),x=Math.floor(X),y=Math.floor(Y),i=4*(y*N+x);if(x<1||y<1||x>N-3||y>N-3)return NaN;
+  const f=X-x,g=Y-y,v=k=>(rect[i+k]+2*rect[i+k+1]+rect[i+k+2])/4;return (v(0)*(1-f)+v(4)*f)*(1-g)+(v(4*N)*(1-f)+v(4*N+4)*f)*g
+ };
+ const {edge,clean}=t.rim,sum=v=>v.reduce((a,b)=>a+b,0);
+ const sharp=edge.map((e,j)=>{
+  if(e===null)return null;const v=Array.from({length:33},(_,k)=>grey(j,2*e+k-16)),all=(sum(v.slice(0,8))-sum(v.slice(-8)))/8;if(!(all>15))return null;
+  let best=0;for(let k=8;k<25;k++)best=Math.max(best,v[k-1]-v[k+1]);return best/all
+ });
+ const known=v=>{v=v.filter(x=>x!==null);return v.length>3?med(v):null},ragged=v=>known(v.slice(1,-1).map((x,k)=>x===null||v[k]===null||v[k+2]===null?null:Math.abs(x-(v[k]+v[k+2])/2)));
+ const ratio=(a,b)=>a===null||b===null?0:clamp(Math.log((a+1e-4)/(b+1e-4)),-2.5,2.5),jag=ragged(rays.map(j=>edge[j])),all=ragged(edge);
+ const most=k=>Math.max(...rays.map(j=>clean[k][j]));
+ return [...apart.map(v=>num(v,-2,2)),...far.map(Math.abs),...behind.map((v,k)=>num(v-middle[k],-2,2)),
+  ratio(known(rays.map(j=>sharp[j])),known(sharp.filter((_,j)=>out[j]>-.02))),ratio(jag===null?null:jag+.1,all===null?null:all+.1),clamp(most(0),-25,12)/10,clamp(most(1),-35,12)/10,5*deep,
+  ...near.slice(0,7).map((v,k)=>num(v-by[k],-3,3)),Math.sqrt(sum(far.map(v=>v*v))/far.length)]
+}
+// Trained on real patches with drawn mats, towels, gravel, dirt and hands over the
+// edge, and the same patches with dents of their own. Over 0 something may lie there.
+const lyingWeights=[[-.2334,-1.941,-.1967,2.274,.4431,-.05131,-.5323,.1633,-.1635,-.6817,.07455,.3908,-.09832,-.1555,-.04737,-.08857,-.3303,.1829,.07952,.1487,-.03681,-2.728,1.538,2.269,1.993,-.9185,.2522,-.431,.6991,-.3215,1.482,-.1461,-.5657,-.1186,1.292,-.2679,-1.895,-2.432,-1.19,.01674,2.206,-1.219,.2529],[.3212,2.453,.6011,-.02862,4.945,-.02803,-.2692,-.2872,-.02222,.1738,.01556,.05636,.01756,-.01324,.004044,.02134,-.02316,.03095,-.01275,.01678,-.01157,3.138,-.3856,4.431,-4.949,.005821,.03655,-.08641,.1368,.15,3.195,1.583,-.07555,-.01859,.1636,1.085,5.129,1.735,4.936,3.579,.4036,.1952,.04783],-4.7275];
+const lying=v=>v.reduce((sum,x,k)=>sum+lyingWeights[0][k]*x+lyingWeights[1][k]*x*x,lyingWeights[2]);
 const evenRays=(t,k)=>{const n=t.radius.length;return t.radius.map((_,j)=>med(Array.from({length:2*k+1},(_,i)=>t.radius[(j+i-k+n)%n])))};
 // The smooth oval through an outline, and how far each direction lies off it as
 // a share of the radius. It is fitted again without the directions more than
@@ -1185,7 +1253,7 @@ function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
    if(o.smooth&&o.outline.free){o.smooth=0;o.outline.doubt=o.veiled=true}
    if(o.uneven&&o.outline.free&&!o.smooth){o.good=o.free=true;o.weak=[]}
   }
-  o.doubt=o.outline?.doubt;o.full=o.outline?.full;o.strange=o.outline?.strange;o.bare=o.outline?.bare;o.ragged=!o.cut&&o.outline?.ragged;delete o.outline;o.burnt=usual.burnt;
+  o.doubt=o.outline?.doubt;o.full=o.outline?.most;o.strange=o.outline?.strange;o.bare=o.outline?.bare;o.ragged=!o.cut&&o.outline?.ragged;delete o.outline;o.burnt=usual.burnt;
   const [ox,oy]=o.center,near=v=>+(v*learntTrim).toFixed(1);
   o.axes=o.axes.map(pair=>pair.map(p=>[ox+(p[0]-ox)*learntTrim,oy+(p[1]-oy)*learntTrim]));
   o.base*=learntTrim;if(o.ring)o.ring=o.ring.map(near);

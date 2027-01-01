@@ -240,14 +240,14 @@ async function lateGPS(seq,fix){
 async function addGPSIfUnchanged(row,fix,tries=3){
  if(keptGPS(row,fix))return true;
  // The capture time identifies the photo, so editing its notes first is fine.
- const same=copy=>copy&&photoSize(copy)===photoSize(row)&&copy.m.burst?.capturedAt===row.m.burst?.capturedAt;
+ const same=copy=>copy&&photoSize(copy)===photoSize(row)&&copy.m.burst?.capturedAt===row.m.burst?.capturedAt&&copy.m.burst?.arrived===row.m.burst?.arrived;
  const copy=await storeData('get',row.id);if(!same(copy))return false;
  if(copy.m.gps)return copy.m.gps.at===fix.at;
  // Readings changed while this is written belong to a newer save: start again.
  const time=copy.time,mine=now=>same(now)&&!now.m.gps&&now.time===time;
  // Writing the test again writes its photo again. Hold the photo first and check
  // it afterwards: with the storage nearly full the second write can spoil it.
- if(blob&&photoBytes.has(blob)&&blob.size===photoSize(copy)&&m.burst?.capturedAt&&m.burst.capturedAt===copy.m.burst?.capturedAt)copy.blob=blob;
+ if(recordId===row.id&&blob&&photoBytes.has(blob)&&blob.size===photoSize(copy)&&m.burst?.capturedAt&&m.burst.capturedAt===copy.m.burst?.capturedAt)copy.blob=blob;
  const bytes=await photoRead(copy.blob);if(!bytes)return false;
  const old=copy.m;copy.m={...old,gps:fix};
  try{await storeRow('swap',copy,mine);return true}
