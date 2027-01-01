@@ -72,7 +72,7 @@ function drawTools(){
 function applyTool(t){
  if(!m||m.sample||recordId||busy)return;
  // The size was read with the other spreader as the scale, so it does not carry over.
- if(values(m).depth&&!values(m).hand&&m.tool&&Object.keys(dimensions).some(k=>(m.tool[k]??null)!==(t[k]??null)))return 'This photo was measured with '+m.tool.name+', so this test keeps it. Take the photo again for the new one.';
+ if(m.ready&&!manualComplete(m)&&m.tool&&Object.keys(dimensions).some(k=>(m.tool[k]??null)!==(t[k]??null)))return 'This photo was measured with '+m.tool.name+', so this test keeps it. Take the photo again for the new one.';
  snapshot();m.tool=cp(t);m.vol=t.vol;$('volume').value=t.vol;update()
 }
 function chooseTool(t,apply){

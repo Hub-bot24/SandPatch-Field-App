@@ -24,21 +24,22 @@ async function verifiedPut(row,retry=false){
  if(row.id===recordId&&openTime){
   const now=await storeData('get',row.id);
   if(now&&now.time!==openTime&&!sameSaved(now,row))throw saveError('This test was changed in another window, or after this edit was started. Open it again from Register, then make your change.');
-  await fullerPhoto(now,row)
+  await fullerPhoto(now,row,true)
  }
  if(s){
   if(!routeMatches(row,s))throw saveError('The road or chainage no longer matches the run. Open the unsaved test from the start screen.');
   if(pref(routeKey)!==routeRaw)throw saveError('The run changed in another window. Close the other window, reopen SandPatch and open the unsaved test.');
   if(values(row.m).depth){
    const plan=routeStore.plans.find(p=>p.id===s.id),live=plan&&routeOrder(plan,s.station).find(x=>x.key===s.key);
-   // A saved test stays editable after its run list was repaired.
-   const kept=!plan&&row.id===recordId&&records.some(r=>r.id===row.id&&r.m.route?.key===s.key&&values(r.m).depth);
+   // A saved test stays editable after its run list was repaired, and where a file
+   // or another phone has brought a second test to its spot.
+   const own=row.id===recordId&&records.some(r=>r.id===row.id&&r.m.route?.id===s.id&&r.m.route.key===s.key&&values(r.m).depth),kept=!plan&&own;
    if(!kept&&(!live||!routeMatches(row,live)))throw saveError('The lanes changed, so this position no longer exists. Restore the layout to save it.');
-   if(records.some(r=>r.id!==row.id&&r.id!==recordId&&r.m.route?.id===s.id&&r.m.route.key===s.key&&!r.m.sample&&routeMatches(r,s)&&values(r.m).depth))throw saveError(s.position+' already has a saved result. Delete or move that test first.');
+   if(!own&&records.some(r=>r.id!==row.id&&r.id!==recordId&&r.m.route?.id===s.id&&r.m.route.key===s.key&&!r.m.sample&&routeMatches(r,s)&&values(r.m).depth))throw saveError(s.position+' already has a saved result. Delete or move that test first.');
   }
   if(row.id!==recordId&&values(row.m).depth){
    // A withheld test may hold the first ID for this position. Keep it and use another.
-   const base='SP-'+s.id+'-'+s.key;row.id=base;
+   const base=slotId(s);row.id=base;
    for(let n=2;;n++){
     const old=await storeData('get',row.id);
     if(retry&&sameSaved(old,row)){row.time=old.time;row.blob=old.blob;return}
@@ -197,11 +198,40 @@ async function backup(all=null){
  finally{if(b){b.disabled=false;b.textContent='Save backup'}}
 }
 function backupStart(all){modal('Save backup','<p role="status">Preparing backup…</p>');backup(all)}
+// The ID of a test in a run ends with this phone, so that two phones that do the
+// same spot of the same run never give two tests one ID.
+let phoneName='';
+function phoneMark(){
+ phoneName=phoneName||pref('sandpatch.cloud.phone');
+ if(!phoneName){phoneName=Math.random().toString(36).slice(2,10);persist('sandpatch.cloud.phone',phoneName)}
+ return phoneName
+}
+const slotId=s=>'SP-'+s.id+'-'+s.key+'-P'+phoneMark().toUpperCase();
+// Two different photos can still have one ID. With the phone in it, the spot was done
+// again on that phone and the newer one counts. Without it they are from before that,
+// and can come from two phones.
+function otherShot(a,b){
+ if(/-P[0-9A-Z]{5,}(-R\d+)?$/.test(a.id))return false;
+ if(a.m.burst?.capturedAt||b.m.burst?.capturedAt)return !sameShot(a,b);
+ return !!a.m.route&&a.fields.date!==b.fields.date&&JSON.stringify(a.m.axes)!==JSON.stringify(b.m.axes)
+}
+// Then both are kept. The second one gets an ID made from its own photo, which is
+// the same on every phone, so that no file brings it in twice.
+function shotId(r){
+ const s=JSON.stringify(r.m.burst?.capturedAt?[r.m.burst.capturedAt,r.m.burst.arrived]:[r.fields.date]);let a=5381,b=52711;
+ for(let i=0;i<s.length;i++){a=a*33^s.charCodeAt(i);b=b*31^s.charCodeAt(i)}
+ return r.id.replace(/-S[0-9A-Z]+Z$/,'')+'-S'+((a>>>0).toString(36)+(b>>>0).toString(36)).toUpperCase()+'Z'
+}
+// The ID under which a test from a file belongs on this phone.
+function restoreAs(r,here){
+ const ids=[r.id,r.id.replace(/-S[0-9A-Z]+Z$/,''),shotId(r)],id=ids.find(i=>here.has(i)&&!otherShot(here.get(i),r))||ids.find(i=>!here.has(i));
+ return !id||id===r.id?r:{...r,id}
+}
 // The same test in the file and on the phone: the newer one counts, with the full
 // photo if either of them has it. Nothing to do gives null.
 function restoreOver(old,r){
- if(keptRows.has(old.id)||old.m.sample)return null;
- const at=old.m.burst?.capturedAt,same=!!at&&r.m.burst?.capturedAt===at&&r.m.burst.arrived===old.m.burst.arrived;
+ if(keptRows.has(old.id)||old.m.sample||otherShot(old,r))return null;
+ const same=sameShot(old,r);
  const whole=(row,blob)=>{const {small,...rest}=row;return {...rest,blob,fields:{...row.fields,notes:String(row.fields.notes||'').replace(keptWords,'').trim()}}};
  if(r.time>old.time)return {was:old,row:same&&r.small&&!old.small&&old.blob?.size?whole(r,old.blob):r};
  if(same&&old.small&&!r.small)return {was:old,row:whole({...old,m:old.m.gps||old.m.gpsOff||!r.m.gps?old.m:{...old.m,gps:r.m.gps}},r.blob)};
@@ -212,8 +242,8 @@ async function restore(file){
  if(!file)return;
  modal('Check backup','<p>Checking every photo and test before importing…</p>');
  try{
- const found=await unpackBackup(file),{rows,profiles,plans}=found,existing=await storeData('getAll'),newRuns=routeImports(plans),newPlans=routeNewer(plans,rows,existing);
- const here=new Map(existing.map(r=>[r.id,r])),fresh=rows.filter(r=>!here.has(r.id)),newer=rows.map(r=>here.has(r.id)&&restoreOver(here.get(r.id),r)).filter(Boolean);
+ const found=await unpackBackup(file),{profiles,plans}=found,existing=await storeData('getAll'),here=new Map(existing.map(r=>[r.id,r])),rows=found.rows.map(r=>restoreAs(r,here)),newRuns=routeImports(plans),newPlans=routeNewer(plans,rows,existing);
+ const fresh=rows.filter(r=>!here.has(r.id)),newer=rows.map(r=>here.has(r.id)&&restoreOver(here.get(r.id),r)).filter(Boolean);
  const empty=!pref(kitKey),newTools=profiles.list.filter(d=>!toolsDB.list.some(x=>x.id===d.id||x.name.toLowerCase()===d.name.toLowerCase()));
  if(!profiles.list.some(d=>d.id===profiles.active))throw Error();
  // A spreader that clashes with one on this phone must not block the tests.
@@ -227,6 +257,7 @@ async function restore(file){
  if(restoring)return;restoring=true;
  modal('Restoring','<p id="restoreNow2" role="status">Bringing back '+fresh.length+' tests. Keep the app open.</p>');let back=0;
  try{
+ if(typeof cloudAskFor==='function')await cloudAskFor([...fresh.map(r=>r.id),...newer.map(n=>n.row.id)]);
  // Each photo is copied out of the backup file before it is stored. Safari
  // keeps the whole file for a piece of one, and the photo no longer opens once
  // the app has been closed. One at a time, so a big backup fits in memory.
@@ -252,7 +283,7 @@ const backupKey='sandpatch.backup.at',backupLeftKey='sandpatch.backup.left';
 // Tests that are not in any backup as they are now, although they are older than the
 // last one: the photo could not be read then, or the photo or the GPS came later.
 const backupLeft=()=>{try{const v=JSON.parse(pref(backupLeftKey)||'[]');return new Set(Array.isArray(v)?v:[])}catch{return new Set()}};
-function backupSaved(at,left){persist(backupLeftKey,JSON.stringify([...new Set(left)]));persist(backupKey,String(Math.max(at,+pref(backupKey)||0)))}
+function backupSaved(at,left){const text=JSON.stringify([...new Set(left)]);persist(backupLeftKey,text);if(pref(backupLeftKey)===text)persist(backupKey,String(Math.max(at,+pref(backupKey)||0)))}
 const fileNews=new Set();
 function fileMissed(id){
  fileNews.add(id);
