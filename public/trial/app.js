@@ -18,7 +18,7 @@ const now=()=>{let d=new Date();return new Date(d.getTime()-d.getTimezoneOffset(
 const format=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—', cp=o=>JSON.parse(JSON.stringify(o)), show=p=>[(p[0]-view.x)*view.k+cw/2,(p[1]-view.y)*view.k+ch/2],source=p=>[clamp((p[0]-cw/2)/view.k+view.x,0,img.width),clamp((p[1]-ch/2)/view.k+view.y,0,img.height)];
 // Shown on the retake screen and kept with every photo, so a report from site
 // says which version it came from. Change it with every version put online.
-const APP_VERSION='1 Jan, 2';
+const APP_VERSION='1 Jan, 3';
 const persist=(k,v)=>{try{localStorage.setItem('trial:'+k,v)}catch{}},pref=k=>{try{return localStorage.getItem('trial:'+k)||''}catch{return ''}};
 function newState(name,sample){return {name,sample,vol:50,mm:100,manual:[null,null,null,null],tag:null,scale:null,ready:false,gps:null,position:'',lanes:2,centreLane:false,left:false,right:false,mixed:false,weak:[],axes:[],checked:false,mode:'auto',auto:false}}
 function snapshot(){historyStack.push(cp(m));if(historyStack.length>30)historyStack.shift();dirty=true;m.checked=false}
@@ -477,7 +477,7 @@ async function storeTx(store,mode){
 const storeMany=100;
 function storeAll(tab){
  return new Promise((ok,bad)=>{
-  const out=[],more=from=>{const q=tab.getAll(from,storeMany);q.onerror=()=>bad(q.error);q.onsuccess=()=>{const list=q.result;for(const r of list)out.push(photoOpen(r));list.length<storeMany?ok(out):more(IDBKeyRange.lowerBound(list.at(-1).id,true))}};more(null)
+  const out=[],more=from=>{const q=tab.getAll(from,storeMany);q.onerror=()=>bad(q.error);q.onsuccess=()=>{const list=q.result;for(const r of list)out.push(rowSound(photoOpen(r)));list.length<storeMany?ok(out):more(IDBKeyRange.lowerBound(list.at(-1).id,true))}};more(null)
  })
 }
 async function storeData(action,arg,again=true){
@@ -486,7 +486,7 @@ async function storeData(action,arg,again=true){
  if(action==='getAll')return await within(new Promise((ok,bad)=>{tx.onabort=tx.onerror=()=>bad(tx.error);storeAll(tx.objectStore('tests')).then(ok,bad)}),60000);
  const out=await within(new Promise((ok,bad)=>{let tab=tx.objectStore('tests'),r=tab[action](action==='add'||action==='put'?photoThin(arg):arg);
  tx.oncomplete=()=>ok(r.result);tx.onabort=tx.onerror=()=>bad(r.error||tx.error)}),20000);
- return action==='get'?photoOpen(out):out
+ return action==='get'?rowSound(photoOpen(out)):out
  }catch(e){
   if(!again||!['UnknownError','InvalidStateError','AbortError','TimeoutError'].includes(e?.name))throw e;
   db=null;return storeData(action,arg,false)
@@ -593,10 +593,12 @@ function renderLog(){
  paintDeleted();let rows=filtered();const all=rows;showStats(rows);$('count').textContent=rows.length+' test'+(rows.length===1?'':'s');$('csv').disabled=!rows.some(r=>!r.m.sample&&values(r.m).depth);
  rows=rows.slice(0,logShown);
  // Three-shot tests hold a small preview. Loading every full photo can crash the phone.
- $('rows').innerHTML=rows.map((r,i)=>{let url=r.m.burst?.rows?.[r.m.burst.pick]?.preview||'';if(!url){url=URL.createObjectURL(r.blob);objectURLs.push(url)}
- return '<article class="summary"><img alt="Patch" loading="lazy" decoding="async" src="'+esc(url)+'"><div><b>'+esc(r.fields.road||(r.m.sample?'Example photo':r.id))+'</b><p>'+esc([r.fields.lot,r.m.route?(r.m.route.chain===''?'Stop '+(r.m.route.station+1):'Planned CH'):r.fields.direction,r.m.tool?.name,r.m.tool?.mark?'No. '+r.m.tool.mark:'',chainFor(r)?'CH '+chainFor(r):'',r.m.route?placeShown(r.m.route):r.m.position,r.fields.stone?'Existing '+stoneText(r.fields.stone):'',(r.fields.date||'').replace('T',' ')].filter(Boolean).join(' · '))+'</p><span class="pill">'+status(r)+'</span></div><strong>'+(depthText(r.m)||'— mm')+'</strong><button class="btn" data-act="open" data-n="'+i+'">Open</button><button class="btn" data-act="print" data-n="'+i+'">Report</button><button class="delete" data-act="del" data-n="'+i+'">Delete</button></article>'}).join('')||'<p class="empty">'+(records.length?'No matching tests.':'Saved field tests will appear here.')+'</p>';
+ const card=(r,i)=>{let url=r.m.burst?.rows?.[r.m.burst.pick]?.preview||'';if(!url){url=URL.createObjectURL(r.blob);objectURLs.push(url)}
+ return '<article class="summary"><img alt="Patch" loading="lazy" decoding="async" src="'+esc(url)+'"><div><b>'+esc(r.fields.road||(r.m.sample?'Example photo':r.id))+'</b><p>'+esc([r.fields.lot,r.m.route?(r.m.route.chain===''?'Stop '+(r.m.route.station+1):'Planned CH'):r.fields.direction,r.m.tool?.name,r.m.tool?.mark?'No. '+r.m.tool.mark:'',chainFor(r)?'CH '+chainFor(r):'',r.m.route?placeShown(r.m.route):r.m.position,r.fields.stone?'Existing '+stoneText(r.fields.stone):'',(r.fields.date||'').replace('T',' ')].filter(Boolean).join(' · '))+'</p><span class="pill">'+status(r)+'</span></div><strong>'+(depthText(r.m)||'— mm')+'</strong><button class="btn" data-act="open" data-n="'+i+'">Open</button><button class="btn" data-act="print" data-n="'+i+'">Report</button><button class="delete" data-act="del" data-n="'+i+'">Delete</button></article>'};
+ // One test that cannot be drawn must not empty the list.
+ $('rows').innerHTML=rows.map((r,i)=>{try{return card(r,i)}catch(e){console.error('List',r.id,e);return '<article class="summary"><div><b>'+esc(r.fields?.road||r.id)+'</b><p>'+esc(String(r.fields?.date||'').replace('T',' ')+' · Part of this test is damaged')+'</p></div><button class="btn" data-act="open" data-n="'+i+'">Open</button><button class="delete" data-act="del" data-n="'+i+'">Delete</button></article>'}}).join('')||'<p class="empty">'+(records.length?'No matching tests.':'Saved field tests will appear here.')+'</p>';
  if(all.length>rows.length){const more=document.createElement('button');more.className='btn full';more.textContent='Show more ('+(all.length-rows.length)+')';more.onclick=()=>{logShown+=60;renderLog()};$('rows').append(more)}
- $('rows').querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{let i=+b.dataset.n,r=rows[i];if(b.dataset.act==='open')replace(()=>acceptFile(r.blob,'saved',r));else if(b.dataset.act==='print'){const url=URL.createObjectURL(r.blob);objectURLs.push(url);report(r,url)}else deleteTest(r)})
+ $('rows').querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{let i=+b.dataset.n,r=rows[i];if(b.dataset.act==='open')replace(()=>acceptFile(r.blob?.size?r.blob:smallCopy(r).blob,'saved',r));else if(b.dataset.act==='print'){const url=URL.createObjectURL(r.blob);objectURLs.push(url);report(r,url)}else deleteTest(r)})
 }
 // The deleted test stays in memory, photo and all, until the next one is deleted
 // or the app is closed. That is long enough to notice the wrong one went.

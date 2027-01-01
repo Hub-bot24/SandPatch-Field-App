@@ -47,6 +47,29 @@ function photoOpen(r){
  if(!r?.photo?.bytes||r.blob)return r;
  const {photo,...rest}=r;rest.blob=new Blob([photo.bytes],{type:photo.type});return rest
 }
+// A test that is damaged in some part must not keep the others from showing, so
+// what every screen relies on is put right when it is read. What is stored stays.
+function rowSound(r){
+ if(!r||typeof r!=='object')return r;
+ const thing=x=>x&&typeof x==='object'&&!Array.isArray(x),four=(a,ok)=>Array.isArray(a)&&a.length===4&&a.every(ok);
+ if(!thing(r.m))r.m={};
+ if(!thing(r.fields))r.fields={};
+ for(const k in r.fields)if(typeof r.fields[k]!=='string')r.fields[k]=r.fields[k]==null?'':String(r.fields[k]);
+ if(!Number.isFinite(r.time))r.time=Date.parse(r.fields.date)||0;
+ if(!r.blob&&!r.photo?.bytes)r.blob=new Blob([],{type:'image/jpeg'});
+ for(const m of [r.m,thing(r.original)&&r.original.axes?r.original:null])if(m){
+  if(!Array.isArray(m.manual)||m.manual.length!==4)m.manual=[null,null,null,null];
+  if(!four(m.axes,x=>Array.isArray(x))){m.axes=Array.from({length:4},()=>[[0,0],[0,0]]);if(!m.burst?.rows?.length)m.ready=false}
+  if(!Number.isFinite(m.vol)&&Number.isFinite(m.tool?.vol))m.vol=m.tool.vol;
+  if(!Array.isArray(m.weak))m.weak=[];
+  if(m.burst&&!Array.isArray(m.burst.rows))delete m.burst;
+  if(m.burst)m.burst.rows=m.burst.rows.filter(thing);
+  if(!(Number.isInteger(m.lanes)&&m.lanes>0&&m.lanes<7))m.lanes=2;
+  const s=m.route;if(s&&!(typeof s.id==='string'&&Number.isInteger(s.station)&&['key','position','direction'].every(k=>typeof s[k]==='string')))delete m.route;
+  if(typeof m.position!=='string')m.position=m.route?.position||''
+ }
+ return r
+}
 async function photoPack(r,plain=photoPlain){
  if(!plain||!r?.blob)return r;
  const bytes=await photoRead(r.blob);

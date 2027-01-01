@@ -118,11 +118,17 @@ async function prepareOffline(){
 }
 window.addEventListener('online',checkOffline);window.addEventListener('offline',checkOffline);
 navigator.serviceWorker?.addEventListener('controllerchange',checkOffline);
+// What a backup could not take along, by name.
+const backupWords=({skipped=[],damaged=[]})=>{
+ const list=a=>a.slice(0,5).join('; ')+(a.length>5?' and '+(a.length-5)+' more':'');
+ return (damaged.length?' Full photo damaged, readings kept: '+list(damaged)+'.':'')+(skipped.length?' Too damaged to take along: '+list(skipped)+'.':'')
+};
 async function packBackup(list,profiles,plans=[]){
  const photos=[],items=[];
  for(const {blob,...row} of list){
- const bytes=new Uint8Array(await blob.arrayBuffer());
- items.push({row,type:blob.type,size:bytes.length,crc:crc32(bytes)});photos.push(blob)
+ // A photo that cannot be read leaves its readings in the file, without it.
+ const bytes=new Uint8Array(await photoRead(blob)||0);
+ items.push({row,type:blob?.type,size:bytes.length,crc:crc32(bytes)});photos.push(bytes.length?blob:new Blob([]))
  }
  const meta=utf.encode(JSON.stringify({items,profiles,plans})),head=new DataView(new ArrayBuffer(12));
  head.setUint32(0,0x53504234);head.setUint32(4,meta.length);head.setUint32(8,crc32(meta));
@@ -140,21 +146,25 @@ async function unpackBackup(file){
  if(pos!==file.size)throw Error();
  return result
 }
-// Check every test and photo before any of them is brought in.
+// Check every test and photo before any of them is brought in. A test that cannot
+// be used is left out and named (`skipped`), and one without its photo comes back
+// with its readings (`damaged`), so that one of them never holds back the rest.
 async function backupRows({items,profiles,plans=[]},photo){
- const rows=[];
+ const rows=[],skipped=[],damaged=[],seen=new Set(),called=r=>[r?.fields?.road,r?.m?.position,String(r?.fields?.date||'').replace('T',' ')].filter(x=>x&&typeof x==='string').join(' · ')||String(r?.id||'A test without a name');
  for(const t of [...profiles.list,...(profiles.history||[])])if(checkTool(t,[])||typeof t.id!=='string'||!Number.isInteger(t.rev))throw Error();
  for(const {row,type,size,crc,path} of items){
- if(!/^SP-[A-Z0-9-]+$/i.test(row.id)||!Number.isSafeInteger(size)||size<=0||!row.fields||!row.m||row.m.sample||!Number.isFinite(row.m.vol)||!Number.isInteger(row.m.lanes)||row.m.lanes<1||row.m.lanes>6)throw Error();
- if(!/^image\/(png|jpeg|jpg|webp|avif|gif|heic|heif|bmp)$/i.test(type||'image/jpeg'))throw Error();
- const blob=photo({size,path,type:type||'image/jpeg'});
- if(blob?.size!==size||crc32(new Uint8Array(await blob.arrayBuffer()))!==crc)throw Error();
- if(row.m.burst?.rows?.some(r=>typeof r.preview!=='string'||!/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(r.preview)))throw Error();
- if(!Array.isArray(row.m.axes)||row.m.axes.length!==4||!Array.isArray(row.m.manual)||row.m.manual.length!==4||Object.values(row.fields).some(v=>typeof v!=='string'))throw Error();
- dataRow(row);rows.push({...row,blob})
+  if(!Number.isSafeInteger(size)||size<0)throw Error();
+  let blob=null;try{blob=photo({size,path,type:type||'image/jpeg'})}catch{}
+  try{
+   if(!/^SP-[A-Z0-9-]+$/i.test(row.id)||seen.has(row.id)||!row.fields||!row.m||row.m.sample)throw Error('Not a test');
+   rowSound(row);if(!Number.isFinite(row.m.vol))throw Error('No volume');
+   for(const r of [...row.m.burst?.rows||[],...row.original?.burst?.rows||[]])if(typeof r.preview!=='string'||!/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(r.preview))r.preview='';
+   dataRow(row);
+   const good=size>0&&/^image\/(png|jpeg|jpg|webp|avif|gif|heic|heif|bmp)$/i.test(type||'image/jpeg')&&blob?.size===size&&crc32(new Uint8Array(await blob.arrayBuffer()))===crc;
+   rows.push(good?{...row,blob}:smallCopy(row));seen.add(row.id);if(!good)damaged.push(called(row))
+  }catch(e){console.error('Backup, test left out',row?.id,e);skipped.push(called(row))}
  }
- if(new Set(rows.map(r=>r.id)).size!==rows.length)throw Error();
- return {rows,profiles,plans}
+ return {rows,profiles,plans,skipped,damaged}
 }
 // Sharing loads a whole file into the phone's memory, so a big backup is made in
 // parts. Each part is a backup of its own and can be restored in any order.
@@ -168,10 +178,12 @@ async function backup(all=null){
   on('backupNew',()=>backupStart(false));on('backupAll',()=>backupStart(true));return
  }
  const list=all===false?fresh:mine,parts=jobParts(list),many=parts.length>1;
+ let unsafe=false;
  const step=async i=>{
-  const part=parts[i]||[],file=await packBackup(part,toolsDB,routeStore.plans),name=many?'part'+(i+1)+'of'+parts.length:'';
-  offerFile(file,(many?'-'+name:'')+'.spbackup',many?'Backup, part '+(i+1)+' of '+parts.length:'Backup ready',part.length+' tests with photos. Send it to yourself or save it to Files, then keep a copy off this phone.',()=>{
-   if(i+1===parts.length||!many){persist(backupKey,String(Math.max(at,+pref(backupKey)||0)));syncExcel();return}
+  const part=parts[i]||[],file=await packBackup(part,toolsDB,routeStore.plans),seen=await unpackBackup(file),name=many?'part'+(i+1)+'of'+parts.length:'';
+  offerFile(file,(many?'-'+name:'')+'.spbackup',many?'Backup, part '+(i+1)+' of '+parts.length:'Backup ready',seen.rows.length+' tests with photos. Send it to yourself or save it to Files, then keep a copy off this phone.'+backupWords(seen),()=>{
+   if(seen.skipped.length)unsafe=true;
+   if(i+1===parts.length||!many){if(!unsafe)persist(backupKey,String(Math.max(at,+pref(backupKey)||0)));syncExcel();return}
    if($('backupNext'))return;
    $('fileMsg').insertAdjacentHTML('afterend','<button class="btn primary full" id="backupNext">Next: part '+(i+2)+' of '+parts.length+'</button>');
    on('backupNext',()=>{$('backupNext').disabled=true;$('backupNext').textContent='Preparing part '+(i+2)+'…';step(i+1).catch(failed)})
@@ -187,7 +199,7 @@ async function restore(file){
  if(!file)return;
  modal('Check backup','<p>Checking every photo and test before importing…</p>');
  try{
- const {rows,profiles,plans}=await unpackBackup(file),existing=await storeData('getAll'),newRuns=routeImports(plans);
+ const found=await unpackBackup(file),{rows,profiles,plans}=found,existing=await storeData('getAll'),newRuns=routeImports(plans);
  const ids=new Set(existing.map(r=>r.id)),fresh=rows.filter(r=>!ids.has(r.id));
  const empty=!pref(kitKey),newTools=profiles.list.filter(d=>!toolsDB.list.some(x=>x.id===d.id||x.name.toLowerCase()===d.name.toLowerCase()));
  if(!profiles.list.some(d=>d.id===profiles.active))throw Error();
@@ -198,7 +210,7 @@ async function restore(file){
   if(checkTool(d,others))newTools.splice(i,1);else newTools[i]=d
  }
  if($('mt').textContent!=='Check backup'||!$('modal').open)return;
- confirmM('Restore backup?',fresh.length+' new tests, '+newRuns.length+' road runs and '+(empty?profiles.list:newTools).length+' spreaders. '+(rows.length-fresh.length)+' existing tests skipped. Existing records stay unchanged.','Restore',async()=>{
+ confirmM('Restore backup?',fresh.length+' new tests, '+newRuns.length+' road runs and '+(empty?profiles.list:newTools).length+' spreaders. '+(rows.length-fresh.length)+' existing tests skipped. Existing records stay unchanged.'+backupWords(found),'Restore',async()=>{
  if(restoring)return;restoring=true;
  modal('Restoring','<p id="restoreNow2" role="status">Bringing back '+fresh.length+' tests. Keep the app open.</p>');let back=0;
  try{

@@ -47,9 +47,10 @@ async function dayZip(rows,forms,all,report=()=>{},unread=[]){
   const data=bookRow(r,{lane_check:lanes.get(r.id)||'',check:checks.get(r.id)||''}),{blob,...row}=r;
   // One unreadable photo must not hold back the rest of the day.
   try{
+   if(!blob?.size)throw Error('Empty photo');
    const path=jobPhoto(r,i,data.status==='Retake'),crc=await blobCrc(blob);
    photos.push([path,blob,crc]);items.push({row,type:blob.type,size:blob.size,crc,path});results.push({...data,photo:path,photoFile:path})
-  }catch{lost.push(r);results.push({...data,photoFile:'Photo could not be read'})}
+  }catch{lost.push(r);items.push({row,type:'image/jpeg',size:0,crc:0});results.push({...data,photoFile:'Photo could not be read'})}
   report(i+1,rows.length)
  }
  const jobs=new Set(rows.map(jobKey)),skips=routeSkips().filter(s=>jobs.has(jobKey({fields:s})));
@@ -97,14 +98,14 @@ async function finishDay(){
    const unread=i?[]:await refusedFiles(fresh.length?dayAt():0).catch(e=>{console.error('Refused photos',e);return []});
    const {zip,lost,photos}=await dayZip(parts[i],i?[]:forms,all,(n,total)=>{if(!active())throw Error('Cancelled');box.querySelector('progress').value=90*n/total},unread);
    phase('Checking the file…');
-   let good=true;try{good=(await unpackDay(zip)).rows.length===photos}catch(e){console.error(e);good=false}
+   let good=true;try{const seen=await unpackDay(zip);good=seen.rows.length===parts[i].length&&seen.damaged.length===lost.length}catch(e){console.error(e);good=false}
    if(!active())return;
    if(!good||lost.length)unsafe=true;
    const line=(ok,html)=>'<li class="'+(ok?'good':'warn')+'">'+html+'</li>';
    dayOffer(box,zip,stem+(parts.length>1?'-part'+(i+1)+'of'+parts.length:'')+'.zip',
     '<ul class="dayList">'+(i?'':(!saved?line(0,'Your Excel form is not chosen yet, so it is left out.<br><button class="textBtn" id="dayForm">Choose my form</button><input type="file" id="dayFormFile" hidden><span id="dayFormError" class="fieldWarn" role="alert"></span>'):(forms.length?line(1,'Your Excel form, filled: '+esc(forms.map(f=>f[0].slice(13,-5)).join(', '))):'')+failed.map(f=>line(0,esc(f))).join('')))+
     line(1,dayCount(photos,fresh.length&&fresh.length<mine.length?'new photo':'photo'))+(unread.length?line(1,dayCount(unread.length,'photo')+' the app could not read'):'')+(good?line(1,'Backup of these tests'):line(0,'The backup part did not pass its check. Use Save backup as well.'))+
-    lost.map(r=>line(0,'A photo could not be read: '+esc([r.fields.road,chainFor(r)?'CH '+chainFor(r):'',r.m.position].filter(Boolean).join(' · ')||r.id)+'. Its readings are in the results sheet, but it is not in the backup.')).join('')+
+    lost.map(r=>line(0,'A photo could not be read: '+esc([r.fields.road,chainFor(r)?'CH '+chainFor(r):'',r.m.position].filter(Boolean).join(' · ')||r.id)+'. Its readings are in the results sheet and the backup.')).join('')+
     (keptDraft?line(0,keptDrafts.length===1?'1 unsaved test is not in this file. Open it from the start screen.':keptDrafts.length+' unsaved tests are not in this file. Open them from the start screen.'):'')+'</ul>',
     parts.length>1?'Save part'+label:'Save the day',()=>{
      if(i+1<parts.length)return step(i+1).catch(fail);
