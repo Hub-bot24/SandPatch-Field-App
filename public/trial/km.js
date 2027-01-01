@@ -32,8 +32,8 @@ function kmFixes(id,rows){
 }
 // Where a stop was whose tests are no longer on the phone, so that the chainages
 // after it stay as they were. plan.gone={station:{lat, lon, acc, chain, keep}}. With
-// `keep` its tests were exported and checked; without, the last one was deleted at a
-// stop with a known chainage, and a new test there takes its place.
+// `keep` its tests were exported and checked; without, the last one there was deleted,
+// and a new test at that stop takes its place.
 const goneStops=p=>Object.entries(p?.gone||{}).filter(([s,g])=>/^\d+$/.test(s)&&[g?.lat,g?.lon,g?.acc].every(Number.isFinite)).map(([s,g])=>[+s,g]);
 function kmPlaces(p,rows){
  const out=kmFixes(p.id,rows);
@@ -45,7 +45,7 @@ function kmKeep(p,rows,keep){
  const mine=records.filter(r=>r.m.route?.id===p.id&&!r.m.sample),ids=new Set(rows.map(r=>r.id)),left=kmFixes(p.id,mine.filter(r=>!ids.has(r.id))),was=kmPlaces(p,mine);let changed=false;
  for(const r of rows){
   const s=r.m.route;if(s?.id!==p.id||r.m.sample)continue;
-  const g=was.get(s.station);if(!g||p.gone?.[s.station]?.keep||!keep&&(left.has(s.station)||p.km?.marks?.[s.station]==null))continue;
+  const g=was.get(s.station);if(!g||p.gone?.[s.station]?.keep||!keep&&left.has(s.station))continue;
   (p.gone??={})[s.station]={lat:g.lat,lon:g.lon,acc:g.acc,chain:s.chain,...(keep?{keep:true}:{})};changed=true
  }
  return changed

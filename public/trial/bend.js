@@ -18,8 +18,9 @@ function bendLeg(a,b){
  return {at:Math.atan2(x,y)/rad,metres:6371000*rad*Math.hypot(x,y)/n,acc:acc+(both.length?0:4)}
 }
 const middle=(a,b)=>a+turnOf(b,a)/2;
-// The heading of the first side at every stop of one run: {name, sure}.
-function bendStops(id,rows,gone=[]){
+// The heading of the first side at every stop of one run: {name, sure}. `back` says
+// which stops were reached going back: the lanes keep their direction there.
+function bendStops(id,rows,gone=[],back=()=>false){
  const stops=new Map();let start='';
  for(const r of rows){
   const s=r.m.route;if(!s||s.id!==id||r.m.sample)continue;
@@ -37,7 +38,7 @@ function bendStops(id,rows,gone=[]){
  const marks=[];
  for(const s of list)if(s.spots.size){
   const last=marks.at(-1);if(!last){marks.push({s});continue}
-  const leg=bendLeg(last.s,s);if(leg.metres>=Math.max(20,4*leg.acc))marks.push({s,leg})
+  const leg=bendLeg(last.s,s);if(leg.metres>=Math.max(20,4*leg.acc)){if(back(s.station))leg.at+=180;marks.push({s,leg})}
  }
  // Stops can be done with the first lane or against it. The compass at the first
  // stop tells which, unless the road turns a corner straight after it.
@@ -72,7 +73,7 @@ let bendSeen={rows:null,runs:new Map()};
 function bendAt(slot){
  if(!slot?.id||typeof records==='undefined')return null;
  if(bendSeen.rows!==records)bendSeen={rows:records,runs:new Map()};
- if(!bendSeen.runs.has(slot.id))bendSeen.runs.set(slot.id,bendStops(slot.id,records,typeof goneStops==='function'?goneStops(routeStore.plans.find(p=>p.id===slot.id)):[]));
+ if(!bendSeen.runs.has(slot.id))bendSeen.runs.set(slot.id,bendStops(slot.id,records,typeof goneStops==='function'?goneStops(routeStore.plans.find(p=>p.id===slot.id)):[],s=>{const p=typeof kmRun==='function'&&routeStore.plans.find(p=>p.id===slot.id);return !!p&&!!kmRun(p).get(s)?.back}));
  const run=bendSeen.runs.get(slot.id),own=run.get(slot.station);
  if(own)return own;
  // The next stop has no test yet. The road runs on from the last one.
