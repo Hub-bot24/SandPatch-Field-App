@@ -129,8 +129,10 @@ async function packBackup(list,profiles,plans=[]){
  const photos=[],items=[];
  for(const {blob,...row} of list){
  // A photo that cannot be read leaves its readings in the file, without it.
- const bytes=new Uint8Array(await photoRead(blob)||0);
- items.push({row,type:blob?.type,size:bytes.length,crc:crc32(bytes)});photos.push(bytes.length?blob:new Blob([]))
+ const had=photoBytes.has(blob),bytes=new Uint8Array(await photoRead(blob)||0);
+ items.push({row,type:blob?.type,size:bytes.length,crc:crc32(bytes)});photos.push(bytes.length?blob:new Blob([]));
+ // Not held on to: thousands of photos would not fit in the phone's memory.
+ if(!had)photoBytes.delete(blob)
  }
  const meta=utf.encode(JSON.stringify({items,profiles,plans})),head=new DataView(new ArrayBuffer(12));
  head.setUint32(0,0x53504234);head.setUint32(4,meta.length);head.setUint32(8,crc32(meta));

@@ -36,8 +36,8 @@ function photoThin(r){
  return pics.length?{...out,pics}:r
 }
 function photoShare(r){
- const pics=r?.pics||[];if(r)delete r.pics;
- for(const s of [r?.m,r?.original])for(const x of s?.burst?.rows||[])
+ const pics=Array.isArray(r?.pics)?r.pics:[];if(r)delete r.pics;
+ for(const s of [r?.m,r?.original])for(const x of Array.isArray(s?.burst?.rows)?s.burst.rows:[])
   if(!x)continue;
   else if(typeof x.preview==='number')x.preview=pics[x.preview]||'';
   else if(x.preview?.length>=200){const at=pics.indexOf(x.preview);if(at<0)pics.push(x.preview);else x.preview=pics[at]}
@@ -60,7 +60,7 @@ function rowSound(r){
  if(!r.blob&&!r.photo?.bytes)r.blob=new Blob([],{type:'image/jpeg'});
  for(const m of [r.m,thing(r.original)&&r.original.axes?r.original:null])if(m){
   if(!Array.isArray(m.manual)||m.manual.length!==4)m.manual=[null,null,null,null];
-  if(!four(m.axes,x=>Array.isArray(x))){m.axes=Array.from({length:4},()=>[[0,0],[0,0]]);if(!m.burst?.rows?.length)m.ready=false}
+  if(!four(m.axes,x=>Array.isArray(x)&&(x.length===2||!m.ready&&!x.length)&&x.every(q=>Array.isArray(q)&&q.length===2&&q.every(Number.isFinite)))){m.axes=Array.from({length:4},()=>[[0,0],[0,0]]);if(!m.burst?.rows?.length)m.ready=false}
   if(!Number.isFinite(m.vol)&&Number.isFinite(m.tool?.vol))m.vol=m.tool.vol;
   if(!Array.isArray(m.weak))m.weak=[];
   if(m.burst&&!Array.isArray(m.burst.rows))delete m.burst;
@@ -270,7 +270,7 @@ async function keptRecover(){
    const row={id:x.id,time:x.time,...(full?{}:{small:true}),blob:photo,original:cp(x.m),m:x.m,fields:full?x.fields:{...x.fields,notes:[x.fields.notes,keptWords].filter(Boolean).join(' ')}};
    try{await keptStore(row,x.edit);keptDrop(x.id)}catch(e){await keptHold(row,x.edit,e)}
    records=[row,...records.filter(r=>r.id!==row.id)].sort((a,b)=>b.time-a.time);back++;
-   if(draft&&full){draftsBack.add(draft.at);await draftSettle().catch(()=>{})}
+   if(draft&&full&&!keptRows.has(row.id)){draftsBack.add(draft.at);await draftSettle().catch(()=>{})}
   }catch(e){console.error('Bring back',e)}
  }
  if(later)setTimeout(keptRecover,21000);

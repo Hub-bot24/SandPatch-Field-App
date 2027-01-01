@@ -18,7 +18,7 @@ const now=()=>{let d=new Date();return new Date(d.getTime()-d.getTimezoneOffset(
 const format=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—', cp=o=>JSON.parse(JSON.stringify(o)), show=p=>[(p[0]-view.x)*view.k+cw/2,(p[1]-view.y)*view.k+ch/2],source=p=>[clamp((p[0]-cw/2)/view.k+view.x,0,img.width),clamp((p[1]-ch/2)/view.k+view.y,0,img.height)];
 // Shown on the retake screen and kept with every photo, so a report from site
 // says which version it came from. Change it with every version put online.
-const APP_VERSION='1 Jan, 6';
+const APP_VERSION='2 Jan, 1';
 const persist=(k,v)=>{try{localStorage.setItem('trial:'+k,v)}catch{}},pref=k=>{try{return localStorage.getItem('trial:'+k)||''}catch{return ''}};
 function newState(name,sample){return {name,sample,vol:50,mm:100,manual:[null,null,null,null],tag:null,scale:null,ready:false,gps:null,position:'',lanes:2,centreLane:false,left:false,right:false,mixed:false,weak:[],axes:[],checked:false,mode:'auto',auto:false}}
 function snapshot(){historyStack.push(cp(m));if(historyStack.length>30)historyStack.shift();dirty=true;m.checked=false}
@@ -551,7 +551,7 @@ const draftsBack=new Set();
 async function draftSettle(){
  for(const x of [...keptDrafts]){
   const stamp=x.draft.id?0:x.draft.m?.burst?.arrived;
-  if(!draftsBack.has(x.draft.at)&&!(stamp&&records.some(r=>values(r.m).depth&&r.m.burst?.arrived===stamp)))continue;
+  if(!draftsBack.has(x.draft.at)&&!(stamp&&records.some(r=>!keptRows.has(r.id)&&values(r.m).depth&&r.m.burst?.arrived===stamp)))continue;
   const tx=await storeTx('drafts','readwrite');
   await new Promise((ok,bad)=>{tx.objectStore('drafts').delete(x.key);tx.oncomplete=ok;tx.onabort=tx.onerror=()=>bad(tx.error)});
   draftShow(keptDrafts.filter(y=>y!==x))

@@ -99,6 +99,7 @@ async function refusedTidy(before=Infinity){
 // photo itself is still kept here. It goes into the test before it is let go.
 async function arrivedWhole(a){
  const row=records.find(r=>r.m.burst?.arrived===a.stamp),size=row?.m.burst.picture;
+ if(row&&keptRows.has(row.id))return false;
  if(!row?.small||!size)return true;
  const url=URL.createObjectURL(photoMade(a.bytes,a.type)),img=new Image();
  try{
@@ -400,16 +401,18 @@ function measureStill(s,shot){
 // check. It is measured at two sizes side by side, and they must agree. A size
 // refused because of the spreader gets a second go at once; if the two still
 // do not settle it, a third size may.
+// A photo measured after a restart gets the GPS that was kept with it. The phone
+// can be at the next stop by then, so its place now only counts in the first seconds.
 async function phoneShot(photo,kept=null,camera=kept?.camera){
  if(busy||captureSession||!routeCanStart())return;
  if(photo.type&&!/^image\//i.test(photo.type))return toast('Take a photo, not a video.');
- const s={slot:routeProgress?.slot,tool:kept?.tool||currentTool(),lens:phoneLens(),locator:pref('autoGPS')==='0'||kept&&Date.now()-kept.stamp>120000?null:startLocator(stopOf(routeProgress?.slot))},capturedAt=kept?.capturedAt||now(),stamp=kept?.stamp||Date.now();
+ const s={slot:routeProgress?.slot,tool:kept?.tool||currentTool(),lens:phoneLens(),locator:pref('autoGPS')==='0'||kept&&(kept.gps||Date.now()-kept.stamp>20000)?null:startLocator(stopOf(routeProgress?.slot))},capturedAt=kept?.capturedAt||now(),stamp=kept?.stamp||Date.now();
  const url=URL.createObjectURL(photo),img=new Image(),shots=[];let failed='';
  const unread=()=>arrivedStore(stamp,old=>old&&{...old,refused:true}).catch(()=>{});
  busy=true;$('loading').textContent='Measuring the photo…';$('loading').hidden=false;showWork();warmStill();
  try{
   const head=await photo.arrayBuffer(),stated=photoLens(head),gps=gpsFromJPEG(head);
-  if(!kept)arrivedStore(stamp,()=>({...(camera?{camera}:{}),bytes:head,type:photo.type||'image/jpeg',capturedAt,stamp,position:s.slot?.position||positionNow(),place:placeNow(),tool:s.tool,run:s.slot?.id||'',spot:s.slot?.key||''})).catch(e=>console.error('Keep photo',e)).then(()=>arrivedAll()).then(async all=>{for(const a of all)if(a.refused&&a.stamp<stamp)await refusedKeep(a)}).catch(()=>{});
+  if(!kept)arrivedStore(stamp,()=>({...(camera?{camera}:{}),bytes:head,type:photo.type||'image/jpeg',capturedAt,stamp,position:s.slot?.position||positionNow(),place:placeNow(),tool:s.tool,run:s.slot?.id||'',spot:s.slot?.key||'',gps:s.locator?.best||null})).catch(e=>console.error('Keep photo',e)).then(()=>arrivedAll()).then(async all=>{for(const a of all)if(a.refused&&a.stamp<stamp)await refusedKeep(a)}).catch(()=>{});
   img.src=url;await img.decode();
   const W=img.naturalWidth,H=img.naturalHeight,long=Math.max(W,H),short=Math.min(W,H);
   if(stated&&!usualLens(stated))failed='The camera was zoomed. Set it to 1x and take the photo again.';
@@ -448,7 +451,8 @@ async function phoneShot(photo,kept=null,camera=kept?.camera){
    // Readings that passed but differ are not a failed edge.
    if(!agreed&&first.sample.ds)rows[0]={...row(first),ds:null,reason:'incomplete'};
    const file=await photoFrom(shots[0].canvas,.92);if(!file)throw Error('encode');
-   const fix=gps?Promise.resolve(gps):s.locator?s.locator.take():null;
+   const fix=gps||kept?.gps?Promise.resolve(gps||kept.gps):s.locator?s.locator.take():null;
+   if(!kept&&!gps)fix?.then(found=>found&&arrivedStore(stamp,old=>old&&{...old,gps:found})).catch(()=>{});
    const audit={mode:camera?'Circle camera':'Phone photo',...(camera?{camera}:{}),rows,pick:0,capturedAt,arrived:stamp,picture:[shots[0].w,shots[0].h],simulation:false,version:APP_VERSION,photos:shots.map(r=>(r.whole?'whole ':'')+(r.sample.ds?'read':r.sample.reason)),lens:s.lens};
    shots.forEach(r=>{r.canvas.width=0});
    busy=false;
