@@ -114,7 +114,12 @@ async function cloudNewer(list){
   if(!files[k]){cloudThere.set(r.id,there);cloudSkip.set(r.id,Date.now());continue}
   try{
    s=JSON.parse(cloudText(files[k]));if(s.gone||s.row?.id!==r.id)continue;
-   other=otherShot(r,s.row);if(!other&&!(s.row.time>r.time))continue;
+   other=otherShot(r,s.row);
+   if(!other&&!(s.row.time>r.time)){
+    // This phone has only the small picture of it: the full one there stays the photo.
+    if(r.small&&!s.row.small&&!s.photo.small&&sameShot(r,s.row)){await cloudMark(r.id,{full:cloudFullOf(s,r),lost:0});came=true}
+    continue
+   }
    row=await cloudSmall(s);if(!row)throw Error('Not a test')
   }catch(e){console.error('In Drive, not readable',r.id,e);continue}
   try{
@@ -169,8 +174,9 @@ async function cloudSendPhoto(r){
  const about={id:r.id,name:cloudPhotoName(row,sha,type),type,sha};
  if(!cloudHeld.has(sha.slice(0,32))){
   if(!cloudWeak){
+   const began=Date.now();
    try{await cloudAsk('photo',{...about,data:cloud64(bytes)},60000)}
-   catch(x){if(!x.cloud)cloudWeak=Date.now();throw x}
+   catch(x){if(!x.cloud&&!cloudLeft(x,began))cloudWeak=Date.now();throw x}
   }else await cloudPieces(about,bytes)
  }
  cloudHeld.add(sha.slice(0,32));await cloudMark(r.id,{photo:1})
@@ -178,6 +184,10 @@ async function cloudSendPhoto(r){
 // On a weak signal the photo goes in pieces. Those that arrived stay there, so
 // the next try, even after the app was closed, only sends what is missing.
 let cloudWeak=0;
+// When the app is left, the iPhone drops what was being sent. That is not a weak
+// signal: it goes again, whole, as soon as the app is back.
+let cloudHid=0;
+const cloudLeft=(e,since)=>!e.cloud&&(document.hidden||cloudHid>=since);
 async function cloudPieces(about,bytes){
  const cut=196608,of=Math.ceil(bytes.length/cut);let {missing}=await cloudAsk('piece',{...about,of},45000);
  for(let guard=0;missing.length&&guard<of*2;guard++){
@@ -225,7 +235,7 @@ function cloudWorked(){cloudFails=0;cloudWait=5000;cloudTrouble='';persist(cloud
 // One round: readings first, always. After each photo new readings go ahead again.
 async function cloudRun(){
  if(!cloudTo||cloudRunning||!cloudLoaded||Date.now()<cloudNext||document.hidden)return;
- cloudRunning=true;cloudLineWait=false;const to=cloudTo;
+ cloudRunning=true;cloudLineWait=false;const to=cloudTo,began=Date.now();
  try{
   const work=async lock=>{
    if(lock===null)return;
@@ -251,7 +261,8 @@ async function cloudRun(){
   // Two windows of the app would send everything twice.
   await (navigator.locks?navigator.locks.request('sandpatch-trial-cloud',{ifAvailable:true},work):work())
  }catch(e){
-  if(e.cloud!=='paused'){
+  if(cloudLeft(e,began)){if(!document.hidden){cloudNext=0;setTimeout(cloudRun,500)}}
+  else if(e.cloud!=='paused'){
    console.warn('Safety copy',e.message);cloudFails++;
    cloudTrouble=e.cloud==='key'?'key':e.cloud==='full'?'full':!navigator.onLine?'signal':await cloudSignal()?cloudFails>2?'google':'':'signal';
    cloudNext=Date.now()+(cloudTrouble==='key'||cloudTrouble==='full'?18e5:cloudWait);cloudWait=Math.min(cloudWait*2,12e4)
@@ -408,7 +419,7 @@ async function cloudLoad(){
  try{for(const e of await cloudStore(t=>t.getAll())||[])cloudDone.set(e.id,e)}catch(e){console.error('Safety copy list',e)}
  cloudLoaded=true
 }
-function cloudDeleted(id){const e=cloudDone.get(id);if(cloudTo&&(e?.print||cloudGoing.has(id))&&!e?.gone)cloudMark(id,{gone:1})}
+function cloudDeleted(id){const e=cloudDone.get(id);if(cloudTo&&(cloudGoing.has(id)||e?.print&&!e.gone))cloudMark(id,{gone:1})}
 let cloudTick=0,cloudReady=false;
 function cloudWatch(){
  if(!cloudTo||!cloudReady)return;
@@ -426,4 +437,4 @@ function cloudWatch(){
 })();
 setInterval(cloudWatch,4000);
 const cloudWake=()=>{if(!document.hidden&&cloudReady){cloudNext=cloudTrouble==='key'||cloudTrouble==='full'?cloudNext:0;cloudWait=5000;cloudRun()}};
-window.addEventListener('online',cloudWake);window.addEventListener('offline',()=>cloudPaint());document.addEventListener('visibilitychange',cloudWake);
+window.addEventListener('online',cloudWake);window.addEventListener('offline',()=>cloudPaint());document.addEventListener('visibilitychange',()=>{if(document.hidden)cloudHid=Date.now();cloudWake()});
