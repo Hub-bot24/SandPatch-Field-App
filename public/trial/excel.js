@@ -27,8 +27,8 @@ function zipParts(parts){
 const bookNumber={depth:'0.00',one:'0.0',whole:'0',plain:'General',place:'0.000000',date:'dd/mm/yyyy',time:'hh:mm',allow:'+0.0;-0.0;0.0'};
 // One line of the workbook. `time` keeps patches taken in the same minute in order.
 const bookRow=(r,more)=>{
- const {allowance_range,...allowance}=typeof allowanceColumns==='function'?allowanceColumns(r):{};
- return {...dataRow(r),time:r.time,...allowance,...more,...(more&&allowance_range?{check:[more.check,allowance_range].filter(Boolean).join(' ')}:{})}
+ const {allowance_why,allowance_range,...allowance}=typeof allowanceColumns==='function'?allowanceColumns(r):{};
+ return {...dataRow(r),time:r.time,...allowance,...more,...(more&&(allowance_why||allowance_range)?{check:[allowance_why,more.check,allowance_range].filter(Boolean).join(' ')}:{})}
 };
 function bookSheets(rows,skips){
  const has=k=>rows.some(r=>r[k]!=null&&r[k]!==''),when=(list,ok)=>ok?list:[];
@@ -38,7 +38,7 @@ function bookSheets(rows,skips){
  const photo=when([['Photo file','photoFile',60]],has('photoFile')),day=[['Date','date',12,'date'],['Time','clock',8,'time']];
  return {
   'Test results':[['No.','no',9,'whole'],...place,...when([['Existing stone (mm)','existing_stone_mm',11,'whole']],has('existing_stone_mm')),...[1,2,3,4].map(i=>['D'+i+' (mm)','D'+i+'_mm',9,'one']),['Mean Ø (mm)','mean_mm',10,'one'],['Texture depth (mm)','MTD_mm',11,'depth'],['How measured','status',22],...when([['Allowance (L/m²)','allowance_Lm2',16,'allow'],['Allowance from','allowance_from',20]],has('allowance_Lm2')),...when([['Please check','check',46]],has('check')),...day,null,
-   ...when([['Across the lane','lane_check',46]],has('lane_check')),...when([['Surface for seal design','existing_surface',22],['Texture, 0.1 mm','texture_1dp_mm',11,'one']],has('existing_surface')),['Volume (mL)','volume_mL',10,'plain'],...job,['Offset (m)','offset',10,'plain'],...gps,['Spreader','spreader',20],['Spreader No.','marking',14],...when([['Lighting','lighting',16]],rows.some(r=>r.lighting&&r.lighting!=='Unconfirmed')),['Notes','notes',46],...when([['Chainage source','chain_source',18]],has('chain_source')),...photo,['Test ID','id',52]],
+   ...when([['Across the lane','lane_check',46]],has('lane_check')),...when([['Surface for seal design','existing_surface',22],['Texture from whole-mm Ø (mm)','texture_1dp_mm',15,'one']],has('existing_surface')),['Volume (mL)','volume_mL',10,'plain'],...job,['Offset (m)','offset',10,'plain'],...gps,['Spreader','spreader',20],['Spreader No.','marking',14],...when([['Lighting','lighting',16]],rows.some(r=>r.lighting&&r.lighting!=='Unconfirmed')),['Notes','notes',46],...when([['Chainage source','chain_source',18]],has('chain_source')),...photo,['Test ID','id',52]],
   'Equipment':[['Tests','tests',14],['Spreader','spreader',22],['Spreader No.','marking',14],['Revision','revision',13,'whole'],['Measured on','measured_on',14],['Dimensions','dimensions_status',20],['Volume (mL)','device_volume_mL',10,'plain'],['Tube Ø (mm)','cylinder_OD_mm',10,'one'],['Tube height (mm)','height_above_disc_mm',11,'one'],['Disc Ø (mm)','disc_OD_mm',10,'one'],['Pad Ø (mm)','pad_OD_mm',10,'one'],['Disc + pad (mm)','base_thickness_mm',11,'one'],['Rubber (mm)','rubber_thickness_mm',10,'one'],['Service notes','equipment_note',40],null,['Device ID','device_id',42]],
   'Capture checks':[['No.','no',9,'whole'],['Capture','capture_mode',20],['How measured','status',22],['Scale','scale',22],...when([['Photo mean Ø (mm)','spreader_mean_mm',12,'one'],['Before correction (mm)','spreader_uncorrected_mm',15,'one'],['Correction','spreader_correction',15],['Mean Ø used (mm)','mean_mm',12,'one']],has('spreader_mean_mm')),['Series check','burst_status',14],['Axis spread (mm)','max_axis_range_mm',11,'one'],['Depth spread (mm)','depth_range_mm',11,'depth'],['Target error (mm)','frame_error_mm',11,'depth'],['Typed axes','manual_axes',12],null,['GPS source','gps_source',18],['GPS time','gps_time',28],['Photo','photo',60],['Test ID','id',52]],
   'Retakes':[['No.','no',9,'whole'],...place,['Reason','reason',22],...day,['Notes','notes',46],null,...job,...gps,['Spreader','spreader',20],['Spreader No.','marking',14],...when([['Chainage source','chain_source',18]],has('chain_source')),...photo,['Test ID','id',52]],
@@ -64,6 +64,7 @@ function bookSummary(rows,skips,made=true){
   tests.some(r=>r.lane_name&&r.lane_name!==r.direction)&&'The road bends. This table goes by the direction each lane had at the start; the sheet Test results has the direction at each stop.',
   tests.some(r=>r.allowance_from)&&'Allowances are the surface texture allowance for the binder rate, from '+[...new Set(tests.map(r=>r.allowance_from).filter(Boolean))].join(' and from ')+'.',
   ...[1,2,3].map(n=>tests.some(r=>String(r.allowance_Lm2??'').includes('Note '+n))&&'Note '+n+': '+guideNotes[n]),
+  tests.some(r=>r.existing_surface&&Number(r.texture_1dp_mm)!==Number(texture1(r.MTD_mm)))&&'Texture from whole-mm Ø is for seal design. It uses diameters to the nearest 1 mm, as the patch list does, so it can be 0.1 mm off the texture depth rounded.',
   'Texture depth = 4,000 × volume (mL) ÷ (π × mean diameter²).'].filter(Boolean);
  return {about,open,notes,lines:[...groups.values()].map(g=>line(g.k,g.d)),totals:roads.map(road=>line([road||'No road name','All tests',''],tests.filter(r=>(r.road||'')===road).map(r=>+r.MTD_mm)))}
 }
