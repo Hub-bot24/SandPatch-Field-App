@@ -259,6 +259,18 @@ function ringOf(steps,cx,cy,r0,rays){
  e.rays=new Set(use.map(s=>s[3])).size;
  return e
 }
+// The circle round a ring taken for the tube that has the most directions
+// brighter outside than inside, as [x,y,radius]: where to look for the base.
+function roundBase(at,e){
+ const n=48,step=e.major*.05,d=Math.max(2,e.major*.04),dirs=Array.from({length:n},(_,j)=>[Math.cos(j*2*Math.PI/n),Math.sin(j*2*Math.PI/n)]);
+ let best=null,most=0;
+ for(let r=e.major*1.4;r<=e.major*2.4;r+=step)for(let oy=-.5*e.major;oy<=.5*e.major;oy+=step)for(let ox=-.5*e.major;ox<=.5*e.major;ox+=step){
+  const x=e.cx+ox,y=e.cy+oy;let sum=0;
+  for(const [ux,uy] of dirs){const a=at(x+ux*(r-d),y+uy*(r-d)),b=at(x+ux*(r+d),y+uy*(r+d));if(b>a)sum+=Math.min(1,(b-a)/(b+a)*4)}
+  if(sum>most){most=sum;best=[x,y,r]}
+ }
+ return most>n*.5?best:null
+}
 // Top of the tube: its outer edge and the edge of its hole are circles about
 // one centre, so both vote for the same point whatever their brightness.
 // `even` brings each part of the spreader up by itself, for a shadow's edge
@@ -663,6 +675,15 @@ function spreaderFrame(data,w,h,dims){
    const r=e.major*1.6;seeds.push([e.cx,e.cy,r]);
    for(let j=0;j<8;j++)seeds.push([e.cx+.4*r*Math.cos(j*Math.PI/4),e.cy+.4*r*Math.sin(j*Math.PI/4),r])
   }
+  if(seeds.length)search(raw,seeds)
+ }
+ // Over the tube's middle the base can sit so far to one side that stones in the
+ // sand hide it from the rings tried above. So where nothing was found, or only
+ // a ring without a tube standing on it, the circle round the tube that is
+ // darker than its outside in most directions.
+ if(!best||(best.tube||=tubeOf(best)).score<spreaderLimits.tubeSeen){
+  const at=sampler(raw,w,h),seeds=[];
+  for(const e of rings.filter((e,i)=>e.major>28&&rings.findIndex(o=>hypot(o.cx-e.cx,o.cy-e.cy)<8&&Math.abs(o.major-e.major)<8)===i).slice(0,3)){const s=roundBase(at,e);if(s)seeds.push(s)}
   if(seeds.length)search(raw,seeds)
  }
  }
