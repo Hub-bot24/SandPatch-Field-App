@@ -121,7 +121,7 @@ const listKey=(r,proposed)=>[listStone(r.fields.stone),String(proposed).slice(0,
 function listAllowance(r,row,head){
  const {bands,paved}=allowanceRow(head.guide,r.fields.stone,head.proposed);if(!bands)return;
  const quote=v=>typeof v==='number'?v:'"'+v+'"',stone=listStone(r.fields.stone),same='H'+row+'='+quote(stone)+(paved?'':',H$10='+head.proposed);
- return 'IF(AG'+row+'="","",IF(AND('+same+'),LOOKUP(ROUND(10*ROUND(AG'+row+',1),0),{'+bands.map(b=>Math.round(b[0]*10))+'},{'+bands.map(([,...v])=>v.length>1?quote(v.map(allowanceNumber).join(' or ')):quote(v[0]))+'}),"Remake list"))'
+ return 'IF(AG'+row+'="","",IF(AND('+same+'),LOOKUP(ROUND(AG'+row+',6),{'+bands.map(bandStart)+'},{'+bands.map(b=>quote(b[1]))+'}),"Remake list"))'
 }
 function listPages(rows){
  const plans=[...new Set(rows.map(r=>r.m.route?.id))],day=r=>String(r.fields.date||'').slice(0,10);
@@ -182,7 +182,7 @@ function listPage(form,page,head,skips,flags=[],checks=new Map()){
     for(const c in v)if(f[c])xml=listSet(xml,c+row,v[c],f[c]);
    }
    if(f.AM){
-    const a=rowAllowance(r,head);const wide=guideRange(r.m,r,head).range;if(wide)notes.push('Allowance at '+[typeof spot.chain==='number'?'CH '+spot.chain:spot.chain,spot.direction,spot.offset].filter(x=>x!=='').join(' ')+': '+wide);if(a.note)told.add('Note '+a.note+': '+a.why);if(a.borderline)told.add('Two values: that texture is in two bands of the table, so choose one.');
+    const a=rowAllowance(r,head);const wide=guideRange(r.m,r,head).range;if(wide)notes.push([typeof spot.chain==='number'?'CH '+spot.chain:spot.chain,spot.direction,spot.offset].filter(x=>x!=='').join(' ')+': '+wide);if(a.note)told.add('Note '+a.note+': '+a.why);
     xml=listSet(xml,'AM'+row,a.text?a.value??a.text:a.missing?'':'Not in '+guideNames[head.guide],listAllowance(r,row,head))
    }
   }else if(form.known){
@@ -202,7 +202,7 @@ function listPage(form,page,head,skips,flags=[],checks=new Map()){
  if(typeof bendNotes==='function')notes.push(...bendNotes(page.rows.map(([,r])=>r)));
  for(const [text,spots] of remarks)notes.push('Please check '+spots.join(', ')+': '+text)
  if(form.first.AM)notes.push('Allowances: L/m² from '+guideTable[head.guide]+(head.proposed?', '+head.proposed+' mm proposed':'')+'.',...told);
- if(form.first.AM&&lanes.length)notes.push('Variable spray rate: consider a variable spray rate. The allowance differs by 0.3 L/m² or more across the lane at: '+lanes.map(x=>stopName(x.stop)+' '+x.place+(x.sure?'':x.rough?' (from an estimated size)':' (borderline)')).join('; ')+'.');
+ if(form.first.AM&&lanes.length)notes.push('Variable spray rate: consider a variable spray rate. The allowance differs by 0.3 L/m² or more across the lane at: '+lanes.map(x=>stopName(x.stop)+' '+x.place+(x.sure?'':' (from an estimated size)')).join('; ')+'.');
  for(const s of skips.filter(s=>s.open))notes.unshift(s.reason.replace(/^\w+ not finished/,t=>t.toUpperCase())+'. Next: '+[s.stop_no&&!s.chain?'Stop '+s.stop_no:'CH '+s.chain,s.position].join(' ')+'.');
  skips=skips.filter(s=>!s.open);
  if(skips.length)notes.push('Not tested: '+skips.map(s=>[s.stop_no&&!s.chain?'Stop '+s.stop_no:'CH '+s.chain,s.position].join(' ')+' ('+s.reason+')').join('; '));
@@ -341,7 +341,7 @@ async function patchList(){
   try{
    const form=await readForm(saved.file),out=fillForm(form,r,head,listSkips(r),checkColumn(r));
    const got=r.map(x=>rowAllowance(x,head)),count=(n,one,many)=>n?' '+n+' '+(n===1?one:many)+'.':'';
-   offerFile(out,'-'+(jobSlug(r[0].fields.road)||'Road')+'.xlsx','List ready',r.length+' patch'+(r.length===1?'':'es')+' in your own form. Allowances from '+guideNames[head.guide]+'.'+count(got.filter(a=>a.note).length,'patch has a note instead of a number','patches have a note instead of a number')+count(got.filter(a=>a.borderline).length,'patch is borderline and shows two values','patches are borderline and show two values')+count(got.filter(a=>!a.text).length,'patch has no allowance','patches have no allowance'))
+   offerFile(out,'-'+(jobSlug(r[0].fields.road)||'Road')+'.xlsx','List ready',r.length+' patch'+(r.length===1?'':'es')+' in your own form. Allowances from '+guideNames[head.guide]+'.'+count(got.filter(a=>a.note).length,'patch has a note instead of a number','patches have a note instead of a number')+count(got.filter(a=>!a.text).length,'patch has no allowance','patches have no allowance'))
   }catch(e){button.disabled=false;button.textContent='Make Excel list';$('listError').textContent=e?.told?e.message:'Could not fill the list. Your tests are safe.'}
  })
 }
