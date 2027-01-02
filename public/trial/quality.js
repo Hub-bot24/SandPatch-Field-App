@@ -176,6 +176,10 @@ function traceSand(rect,N,inner=0,band=null,white=255,shade=null,wide=40){
   const points=radius.map((r,j)=>polar(center,r,j*2*Math.PI/RAYS));
   points.forEach(([x,y],j)=>{const [u,v]=points[wrap(j+1)],k=x*v-u*y;area+=k;X+=(x+u)*k;Y+=(y+v)*k});
   guess=radius.map((_,j)=>med([-2,-1,0,1,2].map(k=>radius[wrap(j+k)])));
+  // A few directions that end far inside all those around them stopped at a stone or
+  // a shadow on the sand. They look again from where the others ended.
+  const wider=guess.map((_,j)=>med(Array.from({length:25},(_,k)=>radius[wrap(j+k-12)])));
+  guess=guess.map((e,j)=>e<.65*wider[j]?wider[j]:e);
   // With the spreader cut out of the middle, every ray must start under it.
   if(area>0&&!inner){center=[X/(3*area),Y/(3*area)];if(dist(center,[N/2,N/2])>90)center=[N/2,N/2]}
  }
@@ -863,7 +867,7 @@ function learnt(rect,N,at,taken,tool,inner,u){
 // the edge without the film comes back, or null where there is none.
 // On a road unlike those it learnt from it also misses sand well inside the
 // patch, and then it does not count (`sure`).
-const filmLimits={thick:.12,over:.012,thin:.06,some:.004,wide:7,sure:.95,full:.28,sound:.4,beside:8,least:.01,little:.005,apart:-.004,deep:.18,dark:.43,seen:.01,firm:.2,edge:1.4,veil:19,bare:17,hint:2.3,seam:1.21,solid:1.33,thickest:4.5,round:.03,much:.02,clear:.3,swept:[.04,.025],open:[.055,.02],single:[.06,.02],heavy:[.07,.02],worst:[.085,.03],sandy:3,middle:[.05,.025],unsure:[.065,.05],doubt:[.05,.045],margin:[.02,.03],hazy:[.06,.05],spotted:[.1,.05],specks:17.5,mottled:.2,half:.0205};
+const filmLimits={thick:.12,over:.012,thin:.06,some:.004,wide:7,sure:.95,full:.28,sound:.4,beside:8,least:.01,little:.005,apart:-.004,deep:.18,dark:.43,seen:.01,firm:.2,edge:1.4,veil:19,bare:17,hint:2.3,seam:1.21,solid:1.33,ringed:.13,long:3.3,streaks:1.07,feathery:.05,thickest:4.5,round:.03,much:.02,clear:.3,swept:[.04,.025],open:[.055,.02],single:[.06,.02],heavy:[.07,.02],worst:[.085,.03],sandy:3,middle:[.05,.025],unsure:[.065,.05],doubt:[.05,.045],margin:[.02,.03],hazy:[.06,.05],spotted:[.1,.05],specks:17.5,mottled:.2,half:.0205};
 function underFilm(t,{inside,film,cover},N,rect=null){
  const W=N/4,n=t.radius.length,at=(a,x,y)=>{
   x=clamp(x/4-.375,0,W-1.01);y=clamp(y/4-.375,0,W-1.01);const i=Math.floor(x),j=Math.floor(y),u=x-i,v=y-j,k=j*W+i;
@@ -977,6 +981,24 @@ function sandRim(rect,t,N){
  const grain=100*bands[8].holes/bands[8].all*mean(8,10,speck),seam=Math.max(...bands.slice(4,7).map(speck))/inner;
  return {ring:+(1.84*grain+9.3*(light(bands[9])-light(bands[10]))+9.11*seam+21.98*light(bands[10])-7.75*light(bands[8])/mean(0,6,light)).toFixed(2),seam:+seam.toFixed(2)}
 }
+// How much more the ground changes across the directions than along them, within 2 mm
+// of the edge: 1 or less on blown sand and along an even edge, more on feathers.
+function sandStreaks(rect,t,N){
+ const n=t.radius.length,at=(x,y)=>{
+  x=Math.round(x);y=Math.round(y);const i=4*(y*N+x);
+  return x<0||y<0||x>=N||y>=N||rect[i+3]!==255?NaN:((rect[i]/255)**2.2+2*(rect[i+1]/255)**2.2+(rect[i+2]/255)**2.2)/4
+ };
+ let along=0,across=0;
+ for(let j=0;j<n;j+=.5){
+  const k=Math.floor(j);if(t.skip[k])continue;
+  const c=Math.cos(j*2*Math.PI/n),s=Math.sin(j*2*Math.PI/n);
+  for(let d=-4;d<4;d+=2){
+   const x=t.center[0]+(t.radius[k]+d)*c,y=t.center[1]+(t.radius[k]+d)*s,v=at(x,y),out=at(x+3*c,y+3*s),side=at(x-3*s,y+3*c);
+   if(v===v&&out===out&&side===side){along+=(v-out)**2;across+=(v-side)**2}
+  }
+ }
+ return along?+Math.sqrt(across/along).toFixed(3):0
+}
 // Lays bare road over such a film in each of `views`, taken from beside it at the
 // same distance from the edge, mirrored. Says how much smaller that makes the patch
 // (`share`), how much of a film is seen along its edge and how much of it was left.
@@ -1052,14 +1074,22 @@ function shadeChoice(usual,other,shade){
  if(other.film>filmLimits.seen&&other.before&&!loose){const whole=shadeChoice(usual,other.before,shade);if(fine(whole))return whole}
  // Behind a ring that thick the patch can be anything up to 13% smaller.
  // Once film was taken off, the ring went with it.
- if(other.signs?.seam>filmLimits.solid&&!(other.film>filmLimits.seen))return {...usual,good:false,shade:{noticed:shade,learnt:'ring',signs:other.signs}};
+ // The edge of a shadow beside the sand looks much the same, so in shade the size is
+ // an estimate that reaches down past such a ring.
+ const ringed=other.signs?.seam>filmLimits.solid&&!(other.film>filmLimits.seen)&&!(other.signs.streaks>filmLimits.streaks);
+ if(ringed&&shade){
+  const seen=shadeChoice(usual,{...other,signs:{...other.signs,seam:filmLimits.solid}},shade);
+  return fine(seen)?{...seen,shade:{...seen.shade,signs:other.signs,doubt:true,estimate:[filmLimits.ringed,.05].map((v,i)=>Math.max(v,seen.shade.estimate?.[i]||0))}}:seen
+ }
+ if(ringed)return {...usual,good:false,shade:{noticed:shade,learnt:'ring',signs:other.signs}};
  const picked=pickReading(usual,other,shade);let estimate=picked.good&&sandRange(other.film||0,other.signs,typeof picked.shade.usual==='string');
  const covered=r=>r.strange?[r.bare,r.full].map((v,i)=>Math.max(filmLimits.doubt[i],+((v||0)+filmLimits.margin[i]).toFixed(3))):[0,0],widest=(a,b)=>a.map((v,i)=>Math.max(v,b[i]));
  if(picked.good&&(other.doubt||other.strange)){picked.shade.doubt=true;estimate=widest(other.signs?.strong>filmLimits.mottled?filmLimits.spotted:filmLimits.doubt,estimate||[0,0])}
  if(estimate)estimate=widest(estimate,covered(other));
  // A long feathery edge can pass for loose sand. The range then reaches past the
  // size with all of it left on.
- if(estimate&&other.before&&other.film>filmLimits.half)estimate=widest(estimate,[0,+(other.before.base/other.base-1+.03).toFixed(3)]);
+ if(estimate&&other.signs?.streaks>filmLimits.streaks)estimate=widest(estimate,[0,filmLimits.feathery]);
+ if(estimate&&other.before)estimate=widest(estimate,[0,+(other.before.base/other.base-1+.03).toFixed(3)]);
  // Haze over the edge, or sun and shade that cross there, leave stretches where no
  // look is sure of itself. An even patch whose sand ends ragged all round is still
  // not covered by anything, so the size is an estimate: with film taken off, the
@@ -1068,7 +1098,7 @@ function shadeChoice(usual,other,shade){
  // A patch that is ragged for certain may be as uneven as a star.
  const hazed=()=>{
   const rows=other.before?[other.before,other]:[other];
-  if(rows.some(r=>!r.ragged||r.spread>(r.free?.12:.08)||r.base<115)||Math.abs(rows[0].base/other.base-1)>.06)return null;
+  if(rows.some(r=>!r.ragged||r.spread>(other.free?.12:.08)||r.base<115)||Math.abs(rows[0].base/other.base-1)>.06)return null;
   const seen=rows.length>1?between(rows[0],other):other;
   return {...seen,good:true,weak:[],shade:{...picked.shade,learnt:+seen.base.toFixed(1),spread:+seen.spread.toFixed(3),hazy:true,estimate:widest(other.signs?.ring>filmLimits.specks?filmLimits.spotted:filmLimits.hazy,covered(other))}}
  };
@@ -1271,6 +1301,13 @@ function measurePhoto(data,w,h,mode,quickReject=false,tool=null){
   // As it is without that, before the sweep changes the ground it is checked on.
   const before=bare.found.some(Boolean)?settle({...other,weak:[...other.weak]}):null;
   const rim=sandRim(rect,other.outline,N);
+  // Sand pushed far out between the stones ends in long feathers: streaks that run
+  // outwards. Blown sand has no direction. Feathers belong to the patch and stay on.
+  const streaks=fringe>filmLimits.long?sandStreaks(rect,other.outline,N):0;
+  if(streaks>filmLimits.streaks){
+   other.signs={drift,fringe,...rim,share:0,strong:bare.strong,streaks};
+   return shadeChoice(usual,settle(other),!!dim)
+  }
   const {share,...seen}=sweepFilm([cover,rect],other.outline,look,N,least,bare);
   const signs={drift,fringe,...rim,share,...seen};
   if(share)other={...measureSand(cover,N,inner,null,null,255,false,40),film:share,before:{...before,signs}};
