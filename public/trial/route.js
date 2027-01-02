@@ -297,7 +297,10 @@ function routeRefresh(){
  if(p?.fixed&&!routeFixStuck&&!routeFixing&&routeBehind(p).length)setTimeout(()=>routeFollow(p),0)
 }
 function routePaint(){
- const p=routeActive(),next=routeProgress?.slot;
+ const p=routeActive();
+ // A project that has just come back from Drive or a file has not been counted yet.
+ if(p&&routeReady&&!routeProgress)routeProgress=routeCursor(p,records);
+ const next=routeProgress?.slot;
  $('routePanel').hidden=!p&&!routeFailed;
  $('routeSetup').textContent=p?'Manage project':routeStore.plans.length?'Projects':'Start new project';
  if($('projectStart')){

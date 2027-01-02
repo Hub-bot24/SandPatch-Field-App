@@ -1057,14 +1057,18 @@ function shadeChoice(usual,other,shade){
  const covered=r=>r.strange?[r.bare,r.full].map((v,i)=>Math.max(filmLimits.doubt[i],+((v||0)+filmLimits.margin[i]).toFixed(3))):[0,0],widest=(a,b)=>a.map((v,i)=>Math.max(v,b[i]));
  if(picked.good&&(other.doubt||other.strange)){picked.shade.doubt=true;estimate=widest(other.signs?.strong>filmLimits.mottled?filmLimits.spotted:filmLimits.doubt,estimate||[0,0])}
  if(estimate)estimate=widest(estimate,covered(other));
+ // A long feathery edge can pass for loose sand. The range then reaches past the
+ // size with all of it left on.
+ if(estimate&&other.before&&other.film>filmLimits.half)estimate=widest(estimate,[0,+(other.before.base/other.base-1+.03).toFixed(3)]);
  // Haze over the edge, or sun and shade that cross there, leave stretches where no
  // look is sure of itself. An even patch whose sand ends ragged all round is still
  // not covered by anything, so the size is an estimate: with film taken off, the
  // middle of before and after, as the patch ends between the two. Hardly wider than
  // the spreader there is too little sand for that.
+ // A patch that is ragged for certain may be as uneven as a star.
  const hazed=()=>{
   const rows=other.before?[other.before,other]:[other];
-  if(rows.some(r=>!r.ragged||r.spread>.08||r.base<115)||Math.abs(rows[0].base/other.base-1)>.06)return null;
+  if(rows.some(r=>!r.ragged||r.spread>(r.free?.12:.08)||r.base<115)||Math.abs(rows[0].base/other.base-1)>.06)return null;
   const seen=rows.length>1?between(rows[0],other):other;
   return {...seen,good:true,weak:[],shade:{...picked.shade,learnt:+seen.base.toFixed(1),spread:+seen.spread.toFixed(3),hazy:true,estimate:widest(other.signs?.ring>filmLimits.specks?filmLimits.spotted:filmLimits.hazy,covered(other))}}
  };
