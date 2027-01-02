@@ -121,7 +121,7 @@ const listKey=(r,proposed)=>[listStone(r.fields.stone),String(proposed).slice(0,
 function listAllowance(r,row,head){
  const {bands,paved}=allowanceRow(head.guide,r.fields.stone,head.proposed);if(!bands)return;
  const quote=v=>typeof v==='number'?v:'"'+v+'"',stone=listStone(r.fields.stone),same='H'+row+'='+quote(stone)+(paved?'':',H$10='+head.proposed);
- return 'IF(AG'+row+'="","",IF(AND('+same+'),LOOKUP(ROUND(AG'+row+',6),{'+bands.map(bandStart)+'},{'+bands.map(b=>quote(b[1]))+'}),"Remake list"))'
+ return 'IF(AG'+row+'="","",IF(AND('+same+'),LOOKUP(ROUND(AG'+row+',6),{'+bands.map(bandStart)+'},{'+bands.map(b=>quote(noteText(b[1])))+'}),"Remake list"))'
 }
 function listPages(rows){
  const plans=[...new Set(rows.map(r=>r.m.route?.id))],day=r=>String(r.fields.date||'').slice(0,10);
@@ -149,7 +149,7 @@ function listPages(rows){
 function listNotes(text){
  const run=(t,bold,color='FF1F2A33')=>'<r><rPr>'+(bold?'<b/>':'')+'<color rgb="'+color+'"/><sz val="10"/><rFont val="Arial"/></rPr><t xml:space="preserve">'+listXML(t)+'</t></r>';
  return text.split('\n').map((line,i,all)=>{
-  const end=i<all.length-1?'\n':'',at=/^(Please check|Not tested|Readings|Allowances|Variable spray rate)\b/.test(line)?line.indexOf(':')+1:0;
+  const end=i<all.length-1?'\n':'',at=/^(Please check|Not tested|Readings|Allowances|No allowance|Variable spray rate)\b/.test(line)?line.indexOf(':')+1:0;
   return /^\w+ NOT FINISHED/.test(line)?run(line+end,true,'FFC00000'):(at?run(line.slice(0,at),true):'')+run(line.slice(at)+end)
  }).join('')
 }
@@ -166,7 +166,7 @@ function listPage(form,page,head,skips,flags=[],checks=new Map()){
  const photo=rows.filter(r=>!values(r.m).hand).length;put('AB10',photo?(photo<rows.length?head.method+' / ':'')+'Diameter from photo':head.method);
  if(/^\d{4}-\d\d-\d\d$/.test(page.day))put('AB7',Date.parse(page.day+'T00:00:00Z')/864e5+25569);
  const road=rows[0].fields.road;put('A16',road);if(page.rows.some(([n])=>n>=24))put('A24',road);
- const used=new Map(page.rows),notes=[],told=new Set;
+ const used=new Map(page.rows),notes=[],told=new Map;
  for(const row of listRows){
   const r=used.get(row),f=Object.fromEntries(Object.entries(form.first).map(([c,t])=>[c,listShift(t,row-16)]));
   if(r){
@@ -182,7 +182,7 @@ function listPage(form,page,head,skips,flags=[],checks=new Map()){
     for(const c in v)if(f[c])xml=listSet(xml,c+row,v[c],f[c]);
    }
    if(f.AM){
-    const a=rowAllowance(r,head);const wide=guideRange(r.m,r,head).range;if(wide)notes.push([typeof spot.chain==='number'?'CH '+spot.chain:spot.chain,spot.direction,spot.offset].filter(x=>x!=='').join(' ')+': '+wide);if(a.note)told.add('Note '+a.note+': '+a.why);
+    const a=rowAllowance(r,head);const wide=guideRange(r.m,r,head).range;if(wide)notes.push([typeof spot.chain==='number'?'CH '+spot.chain:spot.chain,spot.direction,spot.offset].filter(x=>x!=='').join(' ')+': '+wide);if(a.note)told.set(a.note,[...(told.get(a.note)||[]),[typeof spot.chain==='number'?'CH '+spot.chain:spot.chain,spot.direction,spot.offset].filter(x=>x!=='').join(' ')]);
     xml=listSet(xml,'AM'+row,a.text?a.value??a.text:a.missing?'':'Not in '+guideNames[head.guide],listAllowance(r,row,head))
    }
   }else if(form.known){
@@ -201,7 +201,7 @@ function listPage(form,page,head,skips,flags=[],checks=new Map()){
  if(typeof chainNotes==='function')notes.push(...chainNotes(page.rows.map(([,r])=>r)));
  if(typeof bendNotes==='function')notes.push(...bendNotes(page.rows.map(([,r])=>r)));
  for(const [text,spots] of remarks)notes.push('Please check '+spots.join(', ')+': '+text)
- if(form.first.AM)notes.push('Allowances: L/m² from '+guideTable[head.guide]+(head.proposed?', '+head.proposed+' mm proposed':'')+'.',...told);
+ if(form.first.AM)notes.push('Allowances: L/m² from '+guideTable[head.guide]+(head.proposed?', '+head.proposed+' mm proposed':'')+'.',...[...told].map(([n,at])=>'No allowance (Note '+n+') at '+at.join(', ')+': '+guideNotes[n]));
  if(form.first.AM&&lanes.length)notes.push('Variable spray rate: consider a variable spray rate. The allowance differs by 0.3 L/m² or more across the lane at: '+lanes.map(x=>stopName(x.stop)+' '+x.place+(x.sure?'':' (from an estimated size)')).join('; ')+'.');
  for(const s of skips.filter(s=>s.open))notes.unshift(s.reason.replace(/^\w+ not finished/,t=>t.toUpperCase())+'. Next: '+[s.stop_no&&!s.chain?'Stop '+s.stop_no:'CH '+s.chain,s.position].join(' ')+'.');
  skips=skips.filter(s=>!s.open);

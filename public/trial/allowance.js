@@ -8,7 +8,9 @@
 // the entry ends in `shared`: the depth as measured decides, below the limit for
 // the lower band and from it up for the higher one. Every patch has one value.
 const guideNames={TN175:'TN175','4K':'Part 4K'},guideTable={TN175:'TN175 Table Q6.3','4K':'Austroads Part 4K Table 6.3'};
-const guideNotes={1:'Stone sinking into the old surface decides the rate. There is no table allowance.',2:'Needs a specialised treatment. There is no table allowance.',3:'A seal of this size might not suit this texture. Consider another treatment.'};
+const guideNotes={1:'Too little texture for an allowance. Stone sinking into the old surface decides the rate.',2:'No allowance for this seal size on this texture. It needs a specialised treatment.',3:'Too deep for an allowance. This seal size might not suit. Look at another treatment.'};
+// A note goes in the allowance cell as words, so no sheet takes it for a number.
+const noteText=v=>typeof v==='string'?'None ('+v+')':v;
 const shared=true;
 const allowanceBands={
  '14 to 7':[[0,'Note 1'],[.4,'Note 2'],[.7,.1],[1,.2],[1.4,.3],[2,.4],[3,.5]],
@@ -47,7 +49,7 @@ function textureAllowance(guide,existing,proposed,texture){
  if(!bands)return {text:'',...none};
  if(!(texture>0))return {text:'',why:'No texture depth yet.'};
  const t=+texture.toFixed(6),[,v]=bands.findLast(b=>t>=bandStart(b));
- if(typeof v==='string')return {text:v,note:+v.slice(5),why:guideNotes[v.slice(5)]};
+ if(typeof v==='string')return {text:noteText(v),note:+v.slice(5),why:guideNotes[v.slice(5)]};
  return {text:allowanceNumber(v),value:v}
 }
 
@@ -87,13 +89,17 @@ function guideRange(state,r,g){
  const e=sandEstimate(state);if(!e||!values(state).depth)return {};
  const ends=[e.most,e.least].map(d=>textureAllowance(g.guide,r.fields.stone,g.proposed,4*state.vol*1000/(Math.PI*d*d)).text);
  if(!ends[0]||!ends[1])return {};
- return {range:ends[0]===ends[1]?'':'Allowance from an estimated size: within its range it could be '+ends[0]+' to '+ends[1]+'.'}
+ return {range:ends[0]===ends[1]?'':'Allowance from an estimated size: within its range it could be '+ends.join(ends.some(t=>t.startsWith('None'))?' or ':' to ').replace(/None/g,'none')+'.'}
 }
-// For the app's own Excel: one number, or the note. Doubt goes under Please check.
+// For the app's own Excel: one number, or the note, with the reason and any doubt
+// for Please check. The depth there is from tenths of a millimetre, the allowance
+// from whole ones, so a row says so where that puts them in different bands.
 function allowanceColumns(r){
  if(r.m.sample||!values(r.m).depth)return {};
  const g=guideOf(r.fields),a=rowAllowance(r,g);if(!a.text)return {};
- return {allowance_Lm2:a.value??a.text,allowance_range:guideRange(r.m,r,g).range||'',allowance_from:guideNames[g.guide]+(g.proposed?', '+g.proposed+' mm proposed':'')}
+ const depth=values(r.m).depth,whole=listReading(r).texture,apart=textureAllowance(g.guide,r.fields.stone,g.proposed,depth).text!==a.text;
+ return {allowance_Lm2:a.value??a.text,allowance_why:a.note?'No allowance from '+guideNames[g.guide]+' (Note '+a.note+'). '+a.why:'',
+  allowance_range:[apart&&'On the edge of two rows of the table. The allowance goes by diameters to the nearest 1 mm, which give '+whole.toFixed(3)+' mm, not '+depth.toFixed(3)+'.',guideRange(r.m,r,g).range].filter(Boolean).join(' '),allowance_from:guideNames[g.guide]+(g.proposed?', '+g.proposed+' mm proposed':'')}
 }
 const guideLabel=g=>guideNames[g.guide]+(g.proposed?' · '+g.proposed+' mm proposed':'')+(g.texture?' · texture '+g.texture+' mm':'');
 const guideResult=a=>'<span>Allowance, L/m²</span><b>'+(a.text?esc(a.text):'None yet')+'</b><em>Change</em><small>'+esc(guideLabel(a))+'</small>'+([a.why,a.range].filter(Boolean).length?'<p>'+esc([a.why,a.range].filter(Boolean).join(' '))+'</p>':'');
